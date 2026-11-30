@@ -18,7 +18,6 @@ export function GuardStrip({ ctx }: { ctx: Ctx }) {
     word(g.delete_files, "Asks before deleting", "Never deletes"),
     "Never runs commands",
     ctx.s.plan.privacy === "no_retention" ? "Providers keep nothing" : "",
-    ctx.s.plan.keynote ? "Builds the deck in Keynote" : "",
     ctx.s.project_limit ? `Paid models stop at $${ctx.s.project_limit.cap.toFixed(2)}` : "",
     ctx.s.budget ? `Stops at ${ctx.s.budget.limit.toLocaleString("en-US")} tokens` : "",
     ctx.s.gate === "allowed" ? "Approved" : ctx.s.gate === "plan_changed" ? "Changed since approval" : "Not approved yet",

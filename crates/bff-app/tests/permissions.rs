@@ -46,3 +46,19 @@ fn every_command_in_the_handler_is_declared_and_allowed() {
     );
     assert!(stale.is_empty(), "declared but no command: {stale:?}");
 }
+
+#[test]
+fn every_child_process_spawn_in_main_clears_the_environment() {
+    let main = read("src/main.rs");
+    let lines: Vec<&str> = main.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        if line.contains("Command::new(") {
+            let window = lines[i..(i + 6).min(lines.len())].join("\n");
+            assert!(
+                window.contains(".env_clear()"),
+                "Command::new at src/main.rs:{} must call .env_clear():\n{window}",
+                i + 1
+            );
+        }
+    }
+}

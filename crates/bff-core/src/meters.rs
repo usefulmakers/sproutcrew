@@ -11,6 +11,11 @@ pub enum Meter {
     ApiDollars,
     PlanWindow,
     Tokens,
+    /// One answer's input, output and thinking tokens, kept beside the total so what models really use can be
+    /// measured (docs/issues.md 163). Thinking is part of output. They are records only: no limit reads them.
+    InputTokens,
+    OutputTokens,
+    ThinkingTokens,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +58,9 @@ fn meter_name(m: Meter) -> &'static str {
         Meter::ApiDollars => "api_dollars",
         Meter::PlanWindow => "plan_window",
         Meter::Tokens => "tokens",
+        Meter::InputTokens => "tokens_in",
+        Meter::OutputTokens => "tokens_out",
+        Meter::ThinkingTokens => "tokens_thinking",
     }
 }
 
@@ -71,6 +79,9 @@ fn parse(v: &Value) -> Option<Entry> {
         "api_dollars" => Meter::ApiDollars,
         "plan_window" => Meter::PlanWindow,
         "tokens" => Meter::Tokens,
+        "tokens_in" => Meter::InputTokens,
+        "tokens_out" => Meter::OutputTokens,
+        "tokens_thinking" => Meter::ThinkingTokens,
         _ => return None,
     };
     let status = match s("status")? {

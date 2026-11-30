@@ -47,6 +47,11 @@ pub trait Engine: Send {
     /// `"live"` or `"replay"`. An interface shows this beside anything the engine produced.
     fn label(&self) -> &'static str;
     fn propose_plan(&mut self, brief: &str) -> Result<(Plan, Vec<Entry>), String>;
+    /// The plan windows this engine's login reports right now, as `(name, percent used)`, or `None` when it has no
+    /// plan or cannot say. The routing engine reads these for every plan, not only the one a step runs on.
+    fn plan_windows(&mut self) -> Option<Vec<(String, f64)>> {
+        None
+    }
     /// A worker that may write inside its own task folder.
     fn run_worker(&mut self, req: &Request) -> WorkerResult;
     /// A reviewer that may read the task folder and must answer with JSON matching `schema`.
@@ -128,10 +133,29 @@ impl RoutedEngine {
         self
     }
 
-    /// Why nothing may be sent right now, if so.
+    /// Why nothing may be sent right now, if so. Every couple of minutes it also reads the plan windows of both
+    /// plans, so a window at the stop threshold on the plan a step is not using still holds everything back.
     fn blocked(&mut self) -> Option<String> {
         if let Some(Err(why)) = self.latch.as_ref().map(|l| l.check()) {
             return Some(why);
+        }
+        if self
+            .latch
+            .as_ref()
+            .is_some_and(|l| l.poll_due(std::time::Duration::from_secs(120)))
+        {
+            let mut found = None;
+            for (route, e) in [("Codex", &mut self.r1), ("Claude", &mut self.r2)] {
+                for (name, percent) in e.plan_windows().unwrap_or_default() {
+                    if percent.round() >= crate::stop::STOP_PERCENT && found.is_none() {
+                        found = Some(format!("{route} plan window {name} is at {percent}%"));
+                    }
+                }
+            }
+            if let (Some(why), Some(l)) = (found, &self.latch) {
+                l.trip(&why);
+                return l.check().err();
+            }
         }
         if self
             .cancel
@@ -438,6 +462,8 @@ pub fn prepare_stage(
             now,
         )?;
     }
+    // Before anything is reserved or sent: the model, its host and what pays for it are the ones approved.
+    studio.check_bound(&who)?;
     let d = studio.dispatch(stage_id, now)?;
     if crate::workflows::writes_code(&stage.owner_role)
         && crate::apiroute::Provider::for_route(&who.route).is_some()
@@ -572,6 +598,13 @@ fn build_prompt(
         (false, true) => rules_text,
         (false, false) => format!("{rules_text}\n\n{guide}"),
     };
+    // The date, so a plan gives real dates and not "week 3".
+    let today = crate::clock::date_words(now);
+    let guide = if today.is_empty() {
+        guide
+    } else {
+        format!("Today is {today}.\n\n{guide}")
+    };
     let relevant: Vec<crate::notes::Note> = notes
         .list()
         .iter()
@@ -601,22 +634,26 @@ fn build_prompt(
         },
     )?;
     crate::trace::record_material(&studio.project.root, &d.task, &material)?;
-    let make_prompt = if crate::apiroute::Provider::for_route(&who.route).is_some() {
-        crate::lead::worker_prompt_for_api
-    } else {
-        crate::lead::worker_prompt_for
-    };
-    let mut prompt = make_prompt(
+    let writes_code = crate::workflows::writes_code(&stage.owner_role);
+    let response_mode = crate::apiroute::Provider::for_route(&who.route).is_some()
+        || (who.route == "R1" && !writes_code);
+    let is_rerun = !web
+        && studio
+            .project
+            .artifacts()?
+            .iter()
+            .any(|a| a["name"].as_str() == Some(&crate::app::artifact_name(stage_id)));
+    let mut prompt = crate::lead::worker_prompt_for_run(
         &plan.brief,
         &stage.title,
         &guide,
         &material,
         ARTIFACT_FILE,
-        crate::workflows::writes_code(&stage.owner_role),
+        writes_code,
+        response_mode,
+        is_rerun,
     );
-    if crate::workflows::writes_code(&stage.owner_role)
-        && crate::apiroute::Provider::for_route(&who.route).is_some()
-    {
+    if writes_code && crate::apiroute::Provider::for_route(&who.route).is_some() {
         prompt.push_str("\n\n");
         prompt.push_str(crate::code_review::BUNDLE_RULES);
     }
@@ -1072,7 +1109,7 @@ impl Engine for ReplayEngine {
     fn propose_plan(&mut self, brief: &str) -> Result<(Plan, Vec<Entry>), String> {
         let v = serde_json::json!({
             "stages": [{"id": "draft", "title": "Draft the note", "owner_role": "writer"}],
-            "team": [{"role": "writer", "route": "R1", "model": "gpt-6-luna", "effort": "medium"}]
+            "team": [{"role": "writer", "route": "R5", "model": "gpt-6-luna", "effort": "medium"}]
         });
         Ok((
             parse_plan(brief, &v)?,
@@ -1710,6 +1747,11 @@ mod tests {
         let prompt = seen.lock().unwrap()[0].clone();
         assert!(prompt.contains("Use 14 January as the board date."));
         assert!(prompt.contains("British English"));
+        // The step is told the date it runs on, here the step's own time of 7 seconds after 1970.
+        assert!(
+            prompt.contains(&format!("Today is {}.", crate::clock::date_words(7))),
+            "{prompt}"
+        );
         assert!(!prompt.contains("Not for this step."));
         let note_at = prompt.find("Use 14 January").unwrap();
         let data_at = prompt.find("<<DATA ").expect("the source is in the prompt");
@@ -2647,6 +2689,77 @@ mod tests {
         assert!(
             s.stand_ins_used().unwrap().is_empty(),
             "a clean rerun clears it"
+        );
+    }
+
+    /// An engine that reports one plan window and counts how often it was asked.
+    struct Window(f64, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Engine for Window {
+        fn label(&self) -> &'static str {
+            "replay"
+        }
+        fn propose_plan(&mut self, _: &str) -> Result<(Plan, Vec<Entry>), String> {
+            Err("n/a".into())
+        }
+        fn plan_windows(&mut self) -> Option<Vec<(String, f64)>> {
+            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(vec![("week".into(), self.0)])
+        }
+        fn run_worker(&mut self, req: &Request) -> WorkerResult {
+            WorkerResult {
+                completed: true,
+                note: "ok".into(),
+                usage: usage_entries(req.step, req.model, None, None),
+            }
+        }
+    }
+
+    #[test]
+    fn a_plan_window_at_the_threshold_on_the_other_plan_holds_a_step_on_this_one_and_is_read_only_every_so_often(
+    ) {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let latch = crate::stop::StopLatch::new();
+        let mut e = RoutedEngine::new(
+            Box::new(Window(4.0, reads.clone())),
+            Box::new(Window(81.0, reads.clone())),
+        )
+        .with_latch(latch.clone());
+        let dir = std::env::temp_dir();
+        let req = Request {
+            web: false,
+            route: "R1",
+            step: "t1",
+            task_dir: &dir,
+            prompt: "p",
+            model: "gpt-6-luna",
+            effort: "low",
+        };
+        // The step is on Codex at 4 percent, but Claude's window is at 81 percent.
+        let r = e.run_worker(&req);
+        assert!(
+            !r.completed && r.note.contains("Claude plan window"),
+            "{}",
+            r.note
+        );
+        assert!(latch.reason().is_some());
+        let n = reads.load(std::sync::atomic::Ordering::SeqCst);
+        // While the stop holds nothing reads the windows again.
+        e.run_worker(&req);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), n);
+
+        // Under the threshold the step runs, and a second step soon after does not read the windows again.
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut e = RoutedEngine::new(
+            Box::new(Window(4.0, reads.clone())),
+            Box::new(Window(20.0, reads.clone())),
+        )
+        .with_latch(crate::stop::StopLatch::new());
+        assert!(e.run_worker(&req).completed);
+        assert!(e.run_worker(&req).completed);
+        assert_eq!(
+            reads.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "both plans read once, not on every step"
         );
     }
 }

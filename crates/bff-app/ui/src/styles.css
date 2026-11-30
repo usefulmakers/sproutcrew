@@ -468,13 +468,6 @@ dl.given .given-group { display: contents; }
 .runbar-actions .quiet { align-self: center; }
 @media (max-width: 640px) { dl.given { grid-template-columns: 1fr; gap: 4px; } dl.given dd { margin-bottom: 8px; } }
 
-.schemes { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s-2); margin-top: var(--s-2); }
-.scheme { height: auto; justify-content: start; text-align: left; white-space: normal; display: grid; gap: var(--s-1); padding: var(--s-2) var(--s-3); background: transparent; border: 1px solid var(--line); border-radius: var(--r-control); color: var(--ink); font-weight: var(--w-regular); }
-.scheme:hover:not(:disabled) { background: var(--control-bg); }
-.scheme[aria-checked="true"] { border-color: var(--accent-text); outline: 1px solid var(--accent-text); outline-offset: 0; }
-.scheme strong { font-weight: var(--w-semibold); }
-.scheme-swatches { display: flex; gap: var(--s-1); }
-.scheme-swatches span { width: 16px; height: 16px; border-radius: var(--r-chip); box-shadow: inset 0 0 0 1px var(--line); }
 .palette strong { font-size: var(--t-body-lg); }
 
 /* The workflow as a picture. */
@@ -590,6 +583,10 @@ button.dest { justify-items: start; }
 
 /* ---- Shape the steps ---- */
 .shape-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.shape-item-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-2); }
+.shape-controls { display: inline-flex; gap: 2px; align-items: center; }
+.shape-controls button { height: 28px; padding: 0 var(--s-2); font-size: var(--t-micro); }
+.shape-edit-box { margin: var(--s-2) 0 var(--s-3) var(--s-5); padding: var(--s-3); border-left: 2px solid var(--accent-text); background: var(--field); border-radius: 0 var(--r-control) var(--r-control) 0; }
 .shape-row { display: flex; align-items: center; gap: var(--s-2); min-height: var(--row-run); margin: 0; padding: var(--s-1) var(--s-2); border-radius: var(--r-control); color: var(--ink); font-weight: var(--w-regular); cursor: pointer; }
 .shape-row:hover { background: var(--hover); }
 .shape-text { display: grid; flex: 1; min-width: 0; }

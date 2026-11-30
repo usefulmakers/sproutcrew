@@ -208,6 +208,7 @@ pub fn start(app: &tauri::AppHandle, data: &Path) -> Result<(), Box<dyn std::err
                     items.push(Item {
                         revision: String::new(),
                         step_title: String::new(),
+                        at: 0,
                         project: error["project"].as_str().unwrap_or_default().into(),
                         stage: String::new(),
                         id: "inbox-unreadable".into(),

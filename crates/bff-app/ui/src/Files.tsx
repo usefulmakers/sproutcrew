@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { Added, ProjectResult, Source, SourceRole } from "./api";
+import { Added, NumericStats, ProjectResult, Source, SourceAnalysis, SourceRole } from "./api";
 import { api } from "./api";
-import { Chip, Tabs, useConfirm } from "./ui";
+import { Chip, Tabs, text, useConfirm } from "./ui";
 import { sizeLabel } from "./addedFiles";
 
 export const FILE_TYPES = ".txt,.md,.csv,.json,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.html,.htm,.png,.jpg,.jpeg,.tif,.tiff,.heic,.gif,.bmp,.webp";
@@ -92,11 +92,134 @@ const kindOf = (f: Source) => (f.origin.startsWith("project ") ? "Project" : f.o
 /** The material a project has, one row each. */
 const ROLE_WORD: Record<SourceRole, string> = { evidence: "Evidence to read and cite", requirements: "Instructions for the task", template: "Template to fill" };
 
+const isTabular = (name: string) => /\.(csv|xlsx|xls)$/i.test(name);
+
+function fmtStat(v: number, format: NumericStats["format"]): string {
+  if (!Number.isFinite(v)) return "0";
+  const sign = v < -1e-12 ? "-" : "";
+  const abs = Math.abs(v);
+  if (format === "currency") {
+    const dec = Math.abs(abs - Math.round(abs)) < 1e-6 && abs >= 100 ? 0 : 2;
+    return `${sign}$${abs.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+  }
+  if (format === "percent") {
+    return `${sign}${(abs * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+  }
+  if (format === "integer" && Math.abs(abs - Math.round(abs)) < 1e-6) {
+    return `${sign}${Math.round(abs).toLocaleString("en-US")}`;
+  }
+  return `${sign}${abs.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+function DataProfileDialog({ analysis, onClose }: { analysis: SourceAnalysis; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (!d.open) d.showModal();
+    return () => { if (d.open) d.close(); };
+  }, []);
+  return (
+    <dialog ref={ref} className="dlg dlg-wide legal-dlg" aria-labelledby="data-profile-title"
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div className="crew-picker-head">
+        <div>
+          <h2 id="data-profile-title" className="dlg-title">{analysis.name}</h2>
+          <p className="muted small">Computed locally on this Mac with zero AI calls. Your crew receives this exact verified summary alongside the raw table.</p>
+        </div>
+        <button type="button" className="ghost" onClick={onClose}>Close</button>
+      </div>
+      <div className="legal-body">
+        {analysis.tables.length === 0 ? (
+          <p className="empty-note">This file has no multi-row data table to profile yet.</p>
+        ) : (
+          analysis.tables.map((t) => {
+            const numericCols = t.stats.filter((c) => c.numeric);
+            const catCols = t.stats.filter((c) => c.kind === "categorical" && (c.top_values?.length ?? 0) > 0);
+            return (
+              <section key={t.label} className="legal-section">
+                <h3>{t.label}</h3>
+                <p className="muted small mono">{t.rows.toLocaleString("en-US")} data rows · {t.columns} columns{t.truncated ? " · capped at 50,000 rows" : ""}</p>
+                {numericCols.length > 0 && (
+                  <table className="usage-table">
+                    <thead>
+                      <tr><th>Column</th><th>Values</th><th>Missing</th><th>Sum</th><th>Mean</th><th>Median</th><th>Min</th><th>Max</th></tr>
+                    </thead>
+                    <tbody>
+                      {numericCols.map((c) => (
+                        <tr key={c.name}>
+                          <td><strong>{c.name}</strong></td>
+                          <td className="mono">{c.non_empty.toLocaleString("en-US")}</td>
+                          <td className="mono">{c.missing.toLocaleString("en-US")}</td>
+                          <td className="mono">{fmtStat(c.numeric!.sum, c.numeric!.format)}</td>
+                          <td className="mono">{fmtStat(c.numeric!.mean, c.numeric!.format)}</td>
+                          <td className="mono">{fmtStat(c.numeric!.median, c.numeric!.format)}</td>
+                          <td className="mono">{fmtStat(c.numeric!.min, c.numeric!.format)}</td>
+                          <td className="mono">{fmtStat(c.numeric!.max, c.numeric!.format)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {catCols.length > 0 && (
+                  <>
+                    <h4>Categories</h4>
+                    <ul>
+                      {catCols.map((c) => (
+                        <li key={c.name}>
+                          <strong>{c.name}</strong> ({c.distinct} distinct{c.missing > 0 ? `, ${c.missing} missing` : ""}):{" "}
+                          {(c.top_values ?? []).map((v) => `${v.value} (${v.count})`).join(", ")}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {t.rollup && (
+                  <>
+                    <h4>Grouped by {t.rollup.group_column} → {t.rollup.metric_column}</h4>
+                    <table className="usage-table">
+                      <thead>
+                        <tr><th>{t.rollup.group_column}</th><th>Rows</th><th>Sum</th><th>Mean</th></tr>
+                      </thead>
+                      <tbody>
+                        {t.rollup.rows.map((r) => (
+                          <tr key={r.group}>
+                            <td><strong>{r.group}</strong></td>
+                            <td className="mono">{r.count.toLocaleString("en-US")}</td>
+                            <td className="mono">{fmtStat(r.sum, t.rollup!.format)}</td>
+                            <td className="mono">{fmtStat(r.mean, t.rollup!.format)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
+              </section>
+            );
+          })
+        )}
+      </div>
+      <div className="dlg-actions">
+        <button type="button" onClick={onClose}>Done</button>
+      </div>
+    </dialog>
+  );
+}
+
 export function SourceList({ sources, locked, busy, onRemove, onRole }: { sources: Source[]; locked: boolean; busy: boolean; onRemove: (id: string) => void; onRole?: (id: string, role: SourceRole) => void }) {
   const [ask, asking] = useConfirm();
+  const [profile, setProfile] = useState<SourceAnalysis | null>(null);
+  const [profileErr, setProfileErr] = useState("");
+  const inspect = (id: string) => {
+    setProfileErr("");
+    api.call<SourceAnalysis>("analyze_source", { id }).then(setProfile).catch((e) => setProfileErr(text(e)));
+  };
   if (sources.length === 0) return <p className="empty-note">Nothing added yet. Add what the team should read.</p>;
   return (
     <>{asking}
+    {profile && <DataProfileDialog analysis={profile} onClose={() => setProfile(null)} />}
+    {profileErr && <p className="field-error" role="alert">{profileErr}</p>}
     <ul className="material-list">
       {sources.map((f) => (
         <li key={f.id} className="material-row">
@@ -118,7 +241,10 @@ export function SourceList({ sources, locked, busy, onRemove, onRole }: { source
               </label>
             )}
           </span>
-          <button className="ghost" disabled={locked || busy} title={locked ? "A step has already used the material" : undefined} onClick={() => ask({ title: `Remove ${f.title || f.name}?`, line: "No later step reads it. Results already made keep what they read.", action: "Remove", run: () => onRemove(f.id) })}>Remove</button>
+          <span className="actions tight">
+            {isTabular(f.name) && <button type="button" className="ghost" disabled={busy} onClick={() => inspect(f.id)}>Analyze</button>}
+            <button className="ghost" disabled={locked || busy} title={locked ? "A step has already used the material" : undefined} onClick={() => ask({ title: `Remove ${f.title || f.name}?`, line: "No later step reads it. Results already made keep what they read.", action: "Remove", run: () => onRemove(f.id) })}>Remove</button>
+          </span>
         </li>
       ))}
     </ul>

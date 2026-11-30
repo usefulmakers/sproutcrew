@@ -25,42 +25,15 @@ function NotionPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
-/** A Google Doc, by its link, read view-only with the Google sign-in made in Settings. */
-function GoogleDoc({ ctx }: { ctx: Ctx }) {
-  const [link, setLink] = useState("");
-  const [out, setOut] = useState("");
-  const [err, setErr] = useState("");
-  const [st, setSt] = useState<{ available: boolean; connected: boolean } | null>(null);
-  useEffect(() => { api.call<{ available: boolean; connected: boolean }>("google_docs_status").then(setSt).catch(() => setSt(null)); }, []);
-  if (st && !st.available) return <p className="muted">Google Docs is not available in this version yet.</p>;
-  return (
-    <div className="conn-box">
-      <label>Google Doc link<input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://docs.google.com/document/d/..." /></label>
-      <div className="actions">
-        <button disabled={!!ctx.busy || !link.trim() || !st?.connected} onClick={() => ctx.guard(async () => {
-          try {
-            const r = await api.call<{ title: string; chars: number; notes: string[] }>("read_google_doc", { link: link.trim() });
-            setOut(`Added "${r.title}" (${r.chars.toLocaleString("en-US")} characters).${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`); setErr(""); setLink("");
-          } catch (e) { setOut(""); setErr(text(e)); throw e; }
-        })}>Add the document</button>
-      </div>
-      <p className="muted small">{st?.connected ? "Reads the document with your Google sign-in, view-only. SproutCrew never edits it. Text and tables only: pictures are left out." : "Connect Google Docs in Settings first. You sign in to Google in your browser, and SproutCrew can only view documents."}</p>
-      {out && <p role="status"><Chip tone="ok">Added</Chip> {out}</p>}
-      {err && <p className="field-error" role="alert">{err}</p>}
-    </div>
-  );
-}
-
 export function Connectors({ ctx }: { ctx: Ctx }) {
-  const [kind, setKind] = useState<"notion" | "google" | "other">("notion");
+  const [kind, setKind] = useState<"notion" | "other">("notion");
   return (
     <>
       <div className="actions tight" role="radiogroup" aria-label="What to read">
         <label className="check"><input type="radio" checked={kind === "notion"} onChange={() => setKind("notion")} /> A Notion page</label>
-        <label className="check"><input type="radio" checked={kind === "google"} onChange={() => setKind("google")} /> A Google Doc</label>
         <label className="check"><input type="radio" checked={kind === "other"} onChange={() => setKind("other")} /> A GitHub file, or Notion by its API path</label>
       </div>
-      {kind === "notion" ? <NotionPage ctx={ctx} /> : kind === "google" ? <GoogleDoc ctx={ctx} /> : <ApiPath ctx={ctx} />}
+      {kind === "notion" ? <NotionPage ctx={ctx} /> : <ApiPath ctx={ctx} />}
     </>
   );
 }
@@ -130,13 +103,13 @@ export function ToolsPanel({ ctx }: { ctx: Ctx }) {
         </>
       )}
       <details className="all-tools">
-        <summary>Everything found on this Mac</summary>
-        <p className="muted">Found without changing anything. A skill you choose here goes to the writing steps. MCP servers stay off for every step, because a step that reads your files should not also hold your accounts.</p>
+        <summary>Built-in and local tools on this Mac</summary>
+        <p className="muted">Includes SproutCrew's built-in knowledge-work skills plus skills found locally without changing anything. A skill you choose here goes to the writing steps. MCP servers stay off for every step, because a step that reads your files should not also hold your accounts.</p>
         <h3>Skills</h3>
         {t.skills.length === 0 && <Empty>No skills found.</Empty>}
         {t.skills.map((s) => (
           <div className="tool" key={s.name + s.source}>
-            <div><strong>{s.name}</strong><p className="muted">{s.description || "No description"} ({s.source})</p></div>
+            <div><strong>{s.name}</strong><p className="muted">{s.description || "No description"} ({s.source === "sproutcrew-builtin" ? "Built into SproutCrew" : s.source})</p></div>
             <button className={chosenSkill.has(s.name) ? "" : "ghost"} aria-pressed={chosenSkill.has(s.name)} onClick={() => flip("skill", s.name, chosenSkill.has(s.name))}>{chosenSkill.has(s.name) ? "In use" : "Use it"}</button>
           </div>
         ))}
@@ -156,4 +129,4 @@ export function ToolsPanel({ ctx }: { ctx: Ctx }) {
 /** What the humaniser step does, in the words shown wherever it can be turned on. */
 export const POLISH_HELP = "One more step at the end rewrites the finished text so it reads as written by a careful person: plainer words, no filler. It changes wording only. If it changes a number, a heading, or the length by much, the app keeps the unpolished text. It adds one request.";
 
-export const WEB_HELP = "A first step searches the public web using only your brief, never your files, and the pages it cites are kept as sources for the rest of the crew. It needs an OpenRouter, Anthropic or OpenAI key. On OpenRouter each search costs about $0.007 plus the model's tokens, even with a free model, so it runs on a paid one.";
+export const WEB_HELP = "A first step searches the public web using only your brief, never your files, and the pages it cites are kept as sources for the rest of the crew. It runs on OpenRouter, Anthropic, OpenAI, or your signed-in Claude Code. On OpenRouter each search costs about $0.007 plus the model's tokens, so it runs on a paid model.";

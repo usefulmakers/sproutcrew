@@ -57,13 +57,13 @@ impl Runner for RealSecurity {
     }
 }
 
-/// A key a person may paste: letters, digits, and `.`, `_`, `-`, as every supported provider issues them. Anything
-/// else is refused, which also keeps it from being read as more than one value by `security -i`.
+/// A key a person may paste: letters, digits, and `.`, `_`, `-`, `+`, `/`, `=`, `:` (covering standard API keys and
+/// custom-service tokens). Anything else (including whitespace or quotes) is refused, keeping `security -i` safe.
 pub fn valid_secret(secret: &str) -> bool {
     (16..=512).contains(&secret.len())
         && secret
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"._-+/=:".contains(&b))
 }
 
 pub struct Keychain {

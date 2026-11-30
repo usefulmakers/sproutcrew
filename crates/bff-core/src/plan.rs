@@ -52,10 +52,6 @@ pub struct Plan {
     /// before it existed keep their hash.
     #[serde(default, skip_serializing_if = "Privacy::is_standard")]
     pub privacy: Privacy,
-    /// The person allows Keynote to build a new deck from the deck step's slides, saved in this project's exports.
-    /// Left out of the JSON when off, so plans made before it existed keep their hash.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keynote: bool,
 }
 
 /// What the providers may keep. `NoRetention` sends only to OpenRouter endpoints that keep nothing, and refuses
@@ -240,7 +236,6 @@ mod tests {
             ],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         }
     }
 
@@ -329,7 +324,6 @@ mod tests {
             team: vec![],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         }
     }
 

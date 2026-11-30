@@ -36,6 +36,36 @@ const fn fit(
 
 pub const FITS: &[Fit] = &[
     fit(
+        "executive-deck",
+        &["presenter", "strategist"],
+        "Built into SproutCrew: action-titled slides, concise bullets, and chart-ready tables.",
+        true,
+    ),
+    fit(
+        "financial-model",
+        &["analyst", "strategist"],
+        "Built into SproutCrew: additive budget and unit-economics tables with live Excel totals.",
+        true,
+    ),
+    fit(
+        "consulting-memo",
+        &["writer", "editor", "strategist", "facilitator"],
+        "Built into SproutCrew: answer-first Pyramid Principle prose with concrete decision tables.",
+        true,
+    ),
+    fit(
+        "data-analysis",
+        &["analyst", "researcher", "market"],
+        "Built into SproutCrew: grounds every figure in SproutCrew's verified CSV and Excel statistics.",
+        true,
+    ),
+    fit(
+        "product-prd",
+        &["architect", "strategist", "writer"],
+        "Built into SproutCrew: numbered requirements, explicit non-goals, and measurable launch gates.",
+        false,
+    ),
+    fit(
         "stop-slop",
         &["writer", "editor", "copywriter", "humaniser"],
         "Removes repetitive, inflated wording while preserving the requested voice and facts.",
@@ -119,6 +149,11 @@ pub const FITS: &[Fit] = &[
 /// file name in words, so no machine-made name reaches the screen.
 pub fn label(skill: &str) -> String {
     match skill {
+        "executive-deck" => "Executive deck".into(),
+        "financial-model" => "Financial model".into(),
+        "consulting-memo" => "Consulting memo".into(),
+        "data-analysis" => "Data analysis".into(),
+        "product-prd" => "Product spec & PRD".into(),
         "sharp-problem-test" => "Problem check".into(),
         "five-dim-customer" => "Customer profile".into(),
         "slc-or-mvp" => "First version scope".into(),

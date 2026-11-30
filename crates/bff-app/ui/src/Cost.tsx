@@ -189,7 +189,7 @@ export default function CostTab({ ctx }: { ctx: Ctx }) {
       </div>
 
       <section className="sheet">
-        <header className="sheet-head"><div><h2>Plan usage</h2><p className="muted">How much of each plan your providers say is used. SproutCrew stops starting new work when one reaches 50 percent.</p></div></header>
+        <header className="sheet-head"><div><h2>Plan usage</h2><p className="muted">How much of each plan your providers say is used. SproutCrew stops starting new work when one reaches 75 percent.</p></div></header>
         {win.length === 0 ? <p className="empty-note">Unknown until a step has run on a plan.</p> : (
           <ul className="bars">
             {win.map((w) => (

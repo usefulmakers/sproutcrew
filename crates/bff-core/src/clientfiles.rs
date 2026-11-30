@@ -9,23 +9,19 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default)]
 pub struct Tools {
     pub typst: Option<PathBuf>,
-    /// Build a Keynote deck as well. Off unless the app turns it on for an approved plan that allows it; never
-    /// on in tests, since it opens Keynote.
-    pub keynote: bool,
 }
 
 impl Tools {
     pub fn detect(home: &str) -> Tools {
         Tools {
             typst: crate::typst::detect_in(&crate::typst::candidate_paths(home)).map(|(p, _)| p),
-            keynote: false,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
-    /// `word`, `pdf`, `deck`, `keynote`, or `sheet` (the document's tables as an Excel workbook).
+    /// `word`, `pdf`, `deck`, or `sheet` (the document's tables as an Excel workbook).
     pub kind: &'static str,
     pub path: PathBuf,
 }
@@ -523,13 +519,26 @@ pub fn make(
                     Some(h) => format!("#show heading: set text(font: {})\n", pdf_fonts(h)),
                     None => String::new(),
                 };
+                let mut pdf_doc = office_export::parse("", "", &body)?;
+                pdf_doc.look = look.clone();
+                let mut chart_files = Vec::new();
+                for (n, (bi, spec)) in crate::charts::charts_for_document(&pdf_doc)
+                    .into_iter()
+                    .enumerate()
+                {
+                    std::fs::create_dir_all(&pdf_work).map_err(|e| e.to_string())?;
+                    let fname = format!("chart-{n}.svg");
+                    let svg = crate::charts::render_svg(&spec, &look.accent);
+                    std::fs::write(pdf_work.join(&fname), svg).map_err(|e| e.to_string())?;
+                    chart_files.push((bi, fname));
+                }
                 let source = format!(
-                    "#set page({size}{header}margin: {margin}, numbering: \"1\")\n#set text(font: {}, size: {}pt)\n{heading_font}#set par(justify: false, leading: 0.7em)\n#align(left)[#text(22pt, weight: \"bold\")[{}] \\\n#text(12pt, fill: gray)[{}]]\n#v(1em)\n{}",
+                    "#set page({size}{header}margin: {margin}, numbering: \"1\")\n#set text(font: {}, size: {}pt, fill: rgb(\"#111827\"))\n{heading_font}#set par(justify: false, leading: 0.7em)\n#align(left)[#text(22pt, weight: \"bold\", fill: rgb(\"#111827\"))[{}] \\\n#text(12pt, fill: rgb(\"#64748b\"))[{}]]\n#v(1em)\n{}",
                     pdf_fonts(&look.font),
                     look.body_pt.unwrap_or(10.5),
                     crate::typst::markdown_to_typst(&title).trim(),
                     crate::typst::markdown_to_typst(subtitle).trim(),
-                    office_export::typst_body(&office_export::parse("", "", &body)?)
+                    office_export::typst_body_with_charts(&pdf_doc, &chart_files)
                 );
                 let out = out_dir.join(format!("{base}-document.pdf"));
                 match crate::typst::render_noting(t, &source, &pdf_work, &out) {
@@ -551,74 +560,39 @@ pub fn make(
         if removed {
             notes.push("The notes for the team were left out of the deck".to_string());
         }
-        // A deck that has no title of its own takes the document's, and the project name is the last resort.
-        let from_doc = document
-            .map(|d| take_title(&strip_internal(d).0).0)
-            .unwrap_or(None);
-        let (deck_title, body) = take_title(&md);
-        let title = deck_title
-            .or(from_doc)
-            .unwrap_or_else(|| project.to_string());
-        match office_export::parse(&title, subtitle, &body) {
-            Ok(mut document) => {
-                document.look = look.clone();
-                notes.extend(document.warnings.clone());
-                let out = out_dir.join(format!("{base}-deck.pptx"));
-                match office_export::deck(&document, &out) {
-                    Ok(()) => made.push(Made {
-                        kind: "deck",
-                        path: out,
-                    }),
-                    Err(e) => notes.push(format!("The deck was not made: {e}")),
-                }
-                if tools.keynote {
-                    // Keynote builds the same slides through its own scripting, and the deck is then read back
-                    // and compared, so a slide Keynote changed or dropped is reported.
-                    let slides = crate::keynote::slides_from(&document);
-                    let key = out_dir.join(format!("{base}-deck.key"));
-                    // The template's logo goes in as a picture file inside the work folder, which Keynote copies
-                    // into the deck.
-                    let logo = look.logo.as_deref().and_then(|b| {
-                        use base64::Engine;
-                        let png = base64::engine::general_purpose::STANDARD.decode(b).ok()?;
-                        let dir = work.join("keynote");
-                        std::fs::create_dir_all(&dir).ok()?;
-                        let p = dir.join("logo.png");
-                        std::fs::write(&p, png).ok()?;
-                        Some(p)
-                    });
-                    let style = crate::keynote::Style::from_look(&document.look, logo);
-                    match crate::keynote::build(&key, out_dir, &slides, &style) {
-                        Ok(p) => {
-                            made.push(Made {
-                                kind: "keynote",
-                                path: p.clone(),
-                            });
-                            match crate::keynote::read_back(&p) {
-                                Ok(got) => {
-                                    let diff = crate::keynote::compare(&slides, &got);
-                                    if diff.is_empty() {
-                                        notes.push(format!(
-                                            "The Keynote deck was read back: all {} slides match",
-                                            slides.len()
-                                        ));
-                                    } else {
-                                        notes.push(format!(
-                                            "The Keynote deck differs from the slides: {}",
-                                            diff.join("; ")
-                                        ));
-                                    }
-                                }
-                                Err(e) => notes.push(format!(
-                                    "The Keynote deck was made but not checked: {e}"
-                                )),
-                            }
-                        }
-                        Err(e) => notes.push(format!("The Keynote deck was not made: {e}")),
+        let out = out_dir.join(format!("{base}-deck.pptx"));
+        // Support model-authored DeckSpec JSON directly; otherwise parse Markdown into DeckSpec.
+        if let Ok(spec) = crate::deck::DeckSpec::from_json(&md, look.clone()) {
+            match office_export::deck_from_spec(&spec, &out) {
+                Ok(()) => made.push(Made {
+                    kind: "deck",
+                    path: out,
+                }),
+                Err(e) => notes.push(format!("The deck was not made: {e}")),
+            }
+        } else {
+            // A deck that has no title of its own takes the document's, and the project name is the last resort.
+            let from_doc = document
+                .map(|d| take_title(&strip_internal(d).0).0)
+                .unwrap_or(None);
+            let (deck_title, body) = take_title(&md);
+            let title = deck_title
+                .or(from_doc)
+                .unwrap_or_else(|| project.to_string());
+            match office_export::parse(&title, subtitle, &body) {
+                Ok(mut document) => {
+                    document.look = look.clone();
+                    notes.extend(document.warnings.clone());
+                    match office_export::deck(&document, &out) {
+                        Ok(()) => made.push(Made {
+                            kind: "deck",
+                            path: out,
+                        }),
+                        Err(e) => notes.push(format!("The deck was not made: {e}")),
                     }
                 }
+                Err(e) => notes.push(format!("The deck was not made: {e}")),
             }
-            Err(e) => notes.push(format!("The deck was not made: {e}")),
         }
     }
     let _ = std::fs::remove_dir_all(&work);
@@ -884,14 +858,14 @@ mod tests {
         assert!(
             deck_theme.contains("Helvetica Neue")
                 && !deck_theme.contains("Calibri")
-                && deck_theme.contains("3347E0"),
+                && deck_theme.contains("1B4DFF"),
             "deck theme"
         );
         let word_theme = unzip(&made[0].path, "word/styles.xml");
         assert!(
             word_theme.contains("Helvetica Neue")
                 && !word_theme.contains("Cambria")
-                && word_theme.contains("3347E0"),
+                && word_theme.contains("1B4DFF"),
             "word theme"
         );
     }
@@ -954,7 +928,7 @@ mod tests {
         let word = made.iter().find(|m| m.kind == "word").unwrap();
         let styles = unzip(&word.path, "word/styles.xml");
         assert!(
-            styles.contains("Georgia") && styles.contains("1F6F43") && !styles.contains("3347E0")
+            styles.contains("Georgia") && styles.contains("1F6F43") && !styles.contains("1B4DFF")
         );
         assert!(styles.contains("Palatino"), "headings use the heading font");
         let body = unzip(&word.path, "word/document.xml");

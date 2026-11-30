@@ -3,6 +3,7 @@ fn item(id: &str, tier: Tier) -> Item {
     Item {
         revision: "scope-a".into(),
         step_title: String::new(),
+        at: 0,
         project: "Private client".into(),
         stage: "draft".into(),
         id: id.into(),

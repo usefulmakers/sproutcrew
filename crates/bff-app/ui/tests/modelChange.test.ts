@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { replaceModel, scopeOf, sideModels } from "../src/modelChange.ts";
+import { moveSide, sideChoice } from "../src/modelChange.ts";
 
 const team = [
   { role: "writer", route: "R12", model: "anthropic/claude-haiku-5.5", effort: "low" },
@@ -55,4 +56,64 @@ test("direct-route steps outside the replaced model stay as they are", () => {
 
 test("the most used model comes first, and the web step's model comes last", () => {
   assert.deepEqual(sideModels(plan, writing), ["anthropic/claude-haiku-5.5", "perplexity/sonar"]);
+});
+
+test("a side's row shows the provider and model most of its steps run on, and moving it keeps every other choice", () => {
+  const checking = (r: string) => r === "reviewer";
+  const writing = (r: string) => !checking(r);
+  const p = {
+    team: [
+      { role: "author", route: "R12", model: "anthropic/claude-haiku-5.5", effort: "medium" },
+      { role: "editor", route: "R12", model: "anthropic/claude-haiku-5.5", effort: "low" },
+      { role: "researcher", route: "R3", model: "claude-sonnet-5-5", effort: "high" },
+      { role: "web_researcher", route: "R12", model: "anthropic/claude-haiku-5.5", effort: "medium" },
+      { role: "reviewer", route: "R12", model: "mistralai/mistral-small-2603", effort: "high" },
+    ],
+    stages: [
+      { id: "web_research", owner_role: "web_researcher", uses: { route: "R12", model: "anthropic/claude-haiku-5.5", effort: "medium" } },
+      { id: "notes", owner_role: "researcher" },
+      { id: "draft", owner_role: "author" },
+      { id: "edit", owner_role: "editor", uses: { route: "R12", model: "anthropic/claude-haiku-5.5", effort: "high" } },
+      { id: "polish", owner_role: "editor", uses: { route: "R5", model: "gpt-6-luna", effort: "low" } },
+      { id: "review", owner_role: "reviewer" },
+    ],
+  };
+  assert.deepEqual(sideChoice(p, writing), ["R12", "anthropic/claude-haiku-5.5", "medium"]);
+  assert.deepEqual(sideChoice(p, checking), ["R12", "mistralai/mistral-small-2603", "high"]);
+  assert.equal(sideChoice({ team: p.team, stages: [] }, writing), null);
+
+  const moved = moveSide(p, writing, { route: "R12", model: "anthropic/claude-haiku-5.5" }, { route: "R8", model: "grok-4.7" });
+  // Every writing role on that model moves, with its own effort kept.
+  assert.deepEqual(moved.team.map((t) => `${t.role} ${t.route} ${t.model} ${t.effort}`), [
+    "author R8 grok-4.7 medium",
+    "editor R8 grok-4.7 low",
+    "researcher R3 claude-sonnet-5-5 high",
+    "web_researcher R12 anthropic/claude-haiku-5.5 medium",
+    "reviewer R12 mistralai/mistral-small-2603 high",
+  ]);
+  // A step with its own model on the old one moves too; one on another model, and the web step, do not.
+  assert.deepEqual(moved.stages.map((s) => (s.uses ? `${s.id} ${s.uses.route} ${s.uses.model} ${s.uses.effort}` : s.id)), [
+    "web_research R12 anthropic/claude-haiku-5.5 medium",
+    "notes",
+    "draft",
+    "edit R8 grok-4.7 high",
+    "polish R5 gpt-6-luna low",
+    "review",
+  ]);
+  // The other side is untouched, and the original plan is not changed in place.
+  assert.equal(p.team[0].route, "R12");
+  const both = moveSide(moved, checking, { route: "R12", model: "mistralai/mistral-small-2603" }, { route: "R12", model: "qwen/qwen3.8-flash" });
+  assert.equal(both.team[4].model, "qwen/qwen3.8-flash");
+  assert.equal(both.team[0].model, "grok-4.7");
+});
+
+test("an effort set on a crew row reaches every role and own-model step on that side's model, and nothing else", async () => {
+  const { setSideEffort } = await import("../src/modelChange.ts");
+  const p = { team, stages: [...stages, { id: "polish", title: "Polish", owner_role: "reviewer", uses: { route: "R12", model: "anthropic/claude-haiku-5.5", effort: "low" } }, { id: "tidy", title: "Tidy", owner_role: "writer", uses: { route: "R12", model: "anthropic/claude-haiku-5.5", effort: "low" } }] };
+  const out = setSideEffort(p, writing, { route: "R12", model: "anthropic/claude-haiku-5.5" }, "medium");
+  const by = Object.fromEntries(out.team.map((t) => [t.role, t.effort]));
+  assert.deepEqual(by, { writer: "medium", editor: "medium", web_researcher: "low", reviewer: "medium" });
+  const st = Object.fromEntries(out.stages.map((s) => [s.id, s.uses?.effort]));
+  assert.equal(st.tidy, "medium");
+  assert.equal(st.polish, "low", "a checking step keeps its effort");
 });

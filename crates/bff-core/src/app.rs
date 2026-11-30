@@ -152,7 +152,6 @@ fn made_files(dir: &Path) -> Vec<Value> {
         ("sheet", ".xlsx"),
         ("pdf", ".pdf"),
         ("deck", ".pptx"),
-        ("keynote", ".key"),
     ]
     .iter()
     .filter_map(|(kind, ext)| {
@@ -627,6 +626,46 @@ impl App {
         }
     }
 
+    /// Permanently deletes a project folder and all files inside it (brief, sources, results,
+    /// exports, and notes) from this Mac. Refuses invalid names, symlinks, or paths outside the
+    /// projects directory. Closes the project first if it is currently open and cleans up any
+    /// links from other projects pointing to it.
+    pub fn delete_project(&mut self, name: &str) -> Result<(), String> {
+        let root = self.archivable(name)?;
+        let base_canon = self
+            .base
+            .canonicalize()
+            .map_err(|e| format!("could not verify projects folder: {e}"))?;
+        let root_canon = root
+            .canonicalize()
+            .map_err(|e| format!("could not verify project folder: {e}"))?;
+        if root_canon.parent() != Some(base_canon.as_path()) {
+            return Err(format!(
+                "refusing to delete {name}: outside projects folder"
+            ));
+        }
+        if self.name.as_deref() == Some(name) {
+            self.name = None;
+            self.studio = None;
+            self.peer = None;
+        }
+        crate::spend::forget_project_book(&root);
+        std::fs::remove_dir_all(&root).map_err(|e| format!("could not delete {name}: {e}"))?;
+        // Remove dangling links from remaining projects that referenced the deleted project.
+        for other in self.every_project() {
+            let mut linked = self.linked_from(&other);
+            let before = linked.len();
+            linked.retain(|x| x != name);
+            if linked.len() != before {
+                let _ = std::fs::write(
+                    self.base.join(&other).join(LINKS),
+                    json!({ "from": linked }).to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn every_project(&self) -> Vec<String> {
         let mut out: Vec<String> = std::fs::read_dir(&self.base)
             .into_iter()
@@ -684,9 +723,40 @@ impl App {
         )
     }
 
+    /// Current opt-in zero-ID cohort analytics status and payload preview.
+    pub fn analytics_status(&self, version: &str) -> crate::analytics::AnalyticsStatus {
+        crate::analytics::status(&self.base, version)
+    }
+
+    /// Enables or disables opt-in cohort analytics. Disabling clears stored counts.
+    pub fn set_analytics(
+        &self,
+        enabled: bool,
+        version: &str,
+    ) -> Result<crate::analytics::AnalyticsStatus, String> {
+        crate::analytics::set_enabled(&self.base, enabled, version)
+    }
+
+    /// Clears stored local cohort counts while keeping the current opt-in preference.
+    pub fn reset_analytics(
+        &self,
+        version: &str,
+    ) -> Result<crate::analytics::AnalyticsStatus, String> {
+        crate::analytics::reset(&self.base, version)
+    }
+
     /// Creates a project and opens it. Text shaped like a key in the brief or the name is refused.
     pub fn create_project(&mut self, name: &str, brief: &str, now: u64) -> Result<(), String> {
         self.create_project_allowing(name, brief, now, false)
+    }
+
+    /// Creates and opens a completed, key-free sample project using zero network calls.
+    pub fn create_sample_project(&mut self, now: u64) -> Result<String, String> {
+        crate::sample::create_sample_project(self, now)
+    }
+
+    pub(crate) fn project_exists(&self, name: &str) -> bool {
+        self.is_archived(name) || std::fs::symlink_metadata(self.base.join(name)).is_ok()
     }
 
     /// As `create_project`. `allow_key_shape` is the person's "It isn't a key", for a brief that only looks like one.
@@ -1030,7 +1100,6 @@ impl App {
             },
             "engine": engine_label,
             "review": self.peer.as_ref().map(Peer::summaries).unwrap_or(Value::Null),
-            "outbox": self.outbox_view(),
             "writes": self.writes_view(),
             "notes": crate::notes::Notes::open(&s.project.root)?.list().to_vec(),
             "rules": crate::exercise::load(&s.project.root)?,
@@ -1046,6 +1115,15 @@ impl App {
         });
         // Added here because the literal above is at the limit of what `json!` can expand.
         view["checks"] = Self::checks_view(s)?;
+        // Each step's model with its maker, host and what pays for it, and whether the second check comes from a
+        // different maker. Worked out here so every screen says the same thing.
+        view["crew"] = plan.map_or(Value::Null, |p| {
+            json!({
+                "binding": crate::profile::binding(p, &s.api_routes()),
+                "independence": crate::profile::independence(p),
+                "blocked": crate::profile::blocked_in(p),
+            })
+        });
         // Whether a run is going: the whole of a run of steps, or a step in flight. A page that was left and opened
         // again knows nothing of the run it left, so it reads this.
         view["run_active"] = json!(self.running.load(Ordering::SeqCst) > 0);
@@ -1367,6 +1445,9 @@ impl App {
                 "This approval is for {project}, but {open} is open. Nothing was approved."
             ));
         }
+        if let Some(why) = self.studio()?.plan().and_then(crate::profile::blocked_in) {
+            return Err(format!("{why} Nothing was approved."));
+        }
         let current = self.studio()?.approval_hash()?;
         if seen != current {
             let read = if seen.is_empty() {
@@ -1667,29 +1748,6 @@ impl App {
             .collect())
     }
 
-    fn outbox_view(&self) -> Value {
-        use crate::outbox::Status;
-        let Ok(o) = self.outbox() else {
-            return Value::Null;
-        };
-        Value::Array(
-            o.posts()
-                .iter()
-                .map(|p| {
-                    let (status, receipt) = match &p.status {
-                        Status::Draft => ("draft", Value::Null),
-                        Status::Approved { .. } => ("approved", Value::Null),
-                        Status::Sending { .. } => ("needs_check", Value::Null),
-                        Status::Sent(r) => ("sent", json!({"remote_id": r.remote_id, "sent_at": r.sent_at})),
-                        Status::Failed(_) => ("failed", Value::Null),
-                        Status::Cancelled => ("cancelled", Value::Null),
-                    };
-                    json!({"id": p.id, "destination": p.destination, "text": p.text, "scheduled_at": p.scheduled_at, "status": status, "receipt": receipt})
-                })
-                .collect(),
-        )
-    }
-
     /// The first part of a review turn. See [`Peer::begin_review`].
     pub fn begin_review(
         &mut self,
@@ -1796,92 +1854,6 @@ impl App {
         peer.finish_revise(studio, p, run, now)
     }
 
-    fn outbox(&self) -> Result<crate::outbox::Outbox, String> {
-        let root = self.project_root()?;
-        let mut o = crate::outbox::Outbox::open(&root)?;
-        o.register(Box::new(crate::outbox::FakeFile::new(&root)))
-            .map_err(|e| format!("{e:?}"))?;
-        Ok(o)
-    }
-
-    /// Makes outbox drafts from the posts in the newest result of a step, the first at `start` and each next one
-    /// `spacing` seconds later. A draft is never approved here, and a post that cannot be a draft (too long, or
-    /// already there) is listed with the reason and left out.
-    pub fn queue_to_drafts(
-        &mut self,
-        stage: &str,
-        start: u64,
-        spacing: u64,
-    ) -> Result<Value, String> {
-        let root = self.project_root()?;
-        let name = artifact_name(stage);
-        let file = self
-            .studio()?
-            .project
-            .artifacts()?
-            .iter()
-            .rev()
-            .find(|a| a["name"].as_str() == Some(&name))
-            .and_then(|a| a["file"].as_str().map(str::to_string))
-            .ok_or_else(|| format!("{stage} has not produced a result yet"))?;
-        let md = std::fs::read_to_string(root.join("artifacts").join(file))
-            .map_err(|e| e.to_string())?;
-        let posts = crate::social::parse_queue(&md);
-        if posts.is_empty() {
-            return Err(format!("{stage} has no posts in it. A post is a heading such as # Post 1 with a Text line under it"));
-        }
-        let mut outbox = self.outbox()?;
-        let (mut created, mut skipped) = (vec![], vec![]);
-        for (i, p) in posts.iter().enumerate() {
-            let at = start + spacing * i as u64;
-            match outbox.draft(crate::outbox::FAKE_FILE_ID, &crate::social::draft_text(p), at) {
-                Ok(id) => created.push(json!({"id": id, "title": p.title, "scheduled_at": at})),
-                Err(crate::outbox::Refusal::Duplicate(_)) => skipped.push(json!({"title": p.title, "reason": "already a draft for this time"})),
-                Err(crate::outbox::Refusal::TooLong { max }) => skipped.push(json!({"title": p.title, "reason": format!("longer than the {max} characters a post can have")})),
-                Err(e) => skipped.push(json!({"title": p.title, "reason": format!("{e:?}")})),
-            }
-        }
-        Ok(json!({"created": created, "skipped": skipped}))
-    }
-
-    /// A draft post for the fake destination, to go at `at`.
-    pub fn outbox_draft(&mut self, text: &str, at: u64) -> Result<String, String> {
-        self.outbox()?
-            .draft(crate::outbox::FAKE_FILE_ID, text, at)
-            .map_err(|e| format!("{e:?}"))
-    }
-
-    /// A person approves the exact text, destination, and time.
-    pub fn outbox_approve(&mut self, id: &str, by: &str) -> Result<(), String> {
-        self.outbox()?.approve(id, by).map_err(|e| format!("{e:?}"))
-    }
-
-    pub fn outbox_cancel(&mut self, id: &str) -> Result<(), String> {
-        self.outbox()?.cancel(id).map_err(|e| format!("{e:?}"))
-    }
-
-    /// Sends what is approved and due. One entry per post tried.
-    pub fn outbox_send_due(&mut self, now: u64) -> Result<Vec<Value>, String> {
-        // The guardrails decide first: when no role may send outside this Mac, nothing is sent.
-        // A project with no plan has no policy yet, so nothing has been set to never.
-        let never = self
-            .studio()?
-            .policy()
-            .map(|m| crate::policy::guardrails(&m).send_outside == crate::policy::Guard::Never)
-            .unwrap_or(false);
-        if never {
-            return Err("What it may do says never to send anything outside this Mac, so no post was sent. Change it in the plan to post".into());
-        }
-        let mut o = self.outbox()?;
-        Ok(o.send_due(now)
-            .into_iter()
-            .map(|(id, r)| match r {
-                Ok(rc) => json!({"id": id, "ok": true, "remote_id": rc.remote_id}),
-                Err(e) => json!({"id": id, "ok": false, "error": format!("{e:?}")}),
-            })
-            .collect())
-    }
-
     /// Whether the person has allowed projects that write running code ([`crate::running_code::allowed`]).
     pub fn set_code_allowed(&mut self, on: bool) {
         self.code_allowed = Some(on);
@@ -1981,7 +1953,14 @@ impl App {
         let plan = self.fitted(plan);
         self.studio_mut()?
             .set_plan(plan, now)
-            .map_err(|p| p.join("; "))
+            .map_err(|p| p.join("; "))?;
+        crate::analytics::record_workflow(
+            &self.base,
+            w.id(),
+            (author.0, author.1),
+            (reviewer.0, reviewer.1),
+        );
+        Ok(())
     }
 
     /// Reads one path from a connector and keeps the text as a source snapshot. The answer names the source and
@@ -2063,69 +2042,6 @@ impl App {
             .map_err(|e| format!("{e:?}"))?;
         Ok(
             json!({"source": snap.id, "title": page.title, "chars": page.markdown.chars().count(), "notes": page.notes, "flags": snap.flags}),
-        )
-    }
-
-    /// Reads a Google Doc by its link, with the saved Google sign-in, and keeps it as a Markdown source. View-only:
-    /// nothing is changed in the Doc.
-    pub fn read_google_doc<T: crate::google_docs::FormPost + crate::connector::Transport>(
-        &mut self,
-        creds: &dyn crate::connector::Credentials,
-        client: &mut T,
-        link: &str,
-    ) -> Result<Value, String> {
-        crate::entitlement::require(crate::entitlement::Feature::Connectors)?;
-        let root = self.project_root()?;
-        let id = crate::google_docs::doc_id(link).ok_or(
-            "That is not a Google Docs link. Open the document and copy the address from the browser",
-        )?;
-        let refresh = creds
-            .get(crate::google_docs::KEY_ITEM)
-            .ok_or("Connect Google Docs in Settings first")?;
-        let refresh = crate::google_docs::from_store(refresh.token()).ok_or(
-            "The saved Google sign-in is not readable. Connect Google Docs again in Settings",
-        )?;
-        let token = crate::google_docs::access_token(client, &refresh)?;
-        let got = client
-            .get(&crate::connector::Request {
-                url: format!(
-                    "https://{}/v1/documents/{id}",
-                    crate::google_docs::DOCS_HOST
-                ),
-                headers: vec![("Authorization".into(), format!("Bearer {token}"))],
-            })
-            .map_err(|e| format!("Google Docs could not be reached: {e:?}"))?;
-        match got.status {
-            200 => {}
-            403 | 404 => return Err("Google Docs would not show that document. Check you can open it with the Google account you connected".into()),
-            s => return Err(format!("Google Docs could not read the document (status {s})")),
-        }
-        let doc: Value =
-            serde_json::from_str(&got.body).map_err(|_| "Google's answer was not readable")?;
-        let (title, markdown, notes) = crate::google_docs::to_markdown(&doc);
-        let name: String = title
-            .chars()
-            .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
-            .take(80)
-            .collect::<String>()
-            .trim()
-            .to_string();
-        let name = if name.is_empty() {
-            "Google Doc".into()
-        } else {
-            name
-        };
-        let mut store = crate::sources::SourceStore::open(&root)?;
-        let snap = store
-            .import_with(
-                &format!("{name}.md"),
-                markdown.as_bytes(),
-                &notes,
-                &format!("https://docs.google.com/document/d/{id}"),
-            )
-            .map_err(|e| format!("{e:?}"))?;
-        Ok(
-            json!({"source": snap.id, "title": title, "chars": markdown.chars().count(), "notes": notes, "flags": snap.flags}),
         )
     }
 
@@ -2474,6 +2390,21 @@ impl App {
             return Err(format!("{id:?} is not a file in this project"));
         }
         crate::roles::Roles::open(&root)?.set(id, role)
+    }
+
+    /// Computes local deterministic summary statistics and category rollups for a CSV or Excel
+    /// source already imported into the active project, with zero model calls or network traffic.
+    pub fn analyze_source(&self, id: &str) -> Result<Value, String> {
+        let root = self.project_root()?;
+        let store = crate::sources::SourceStore::open(&root)?;
+        let snap = store
+            .get(id)
+            .ok_or_else(|| format!("{id:?} is not a file in this project"))?;
+        if !matches!(snap.ext.as_str(), "csv" | "xlsx" | "xls") {
+            return Err(format!("{} is not a CSV or Excel file.", snap.name));
+        }
+        let analysis = crate::tabular::analyze_snapshot(snap);
+        serde_json::to_value(analysis).map_err(|e| e.to_string())
     }
 
     /// Reads and checks files without touching the project. Reading a picture or a scan takes seconds, so a
@@ -3042,32 +2973,6 @@ impl App {
         Ok(self.studio()?.project.root.clone())
     }
 
-    /// The tools for making files, with Keynote kept only when this Mac can use it, the approved plan allows it,
-    /// and the approval still holds.
-    fn file_tools(&self, tools: &crate::clientfiles::Tools) -> crate::clientfiles::Tools {
-        let mut t = tools.clone();
-        t.keynote = tools.keynote
-            && self.studio().is_ok_and(|s| {
-                s.plan().is_some_and(|p| p.keynote) && s.gate() == crate::plan::Gate::Allowed
-            });
-        t
-    }
-
-    /// Lets Keynote build a new deck from the deck's slides, or stops it. It changes the plan, so it is approved
-    /// with it.
-    pub fn set_keynote(&mut self, on: bool, now: u64) -> Result<(), Vec<String>> {
-        let mut plan = self
-            .studio()
-            .map_err(|e| vec![e])?
-            .plan()
-            .cloned()
-            .ok_or(vec!["there is no plan".to_string()])?;
-        // Every plan ends in a deck: its own deck step's, or one made from the document (QA case 27, where only a
-        // case study offered Keynote).
-        plan.keynote = on;
-        self.studio_mut().map_err(|e| vec![e])?.set_plan(plan, now)
-    }
-
     /// Makes the Word file, the PDF, and the deck from the newest result of the steps named. The folder is new
     /// every time, and the tools that make the files are passed in.
     pub fn export_client_files(
@@ -3126,13 +3031,15 @@ impl App {
         });
         let out = root.join("exports").join(format!("client-{now}"));
         let (made, notes) = crate::clientfiles::make(
-            &self.file_tools(tools),
+            tools,
             &out,
             &name,
             subtitle,
             document.as_deref(),
             deck.as_deref(),
         )?;
+        let export_kinds: Vec<&str> = made.iter().map(|m| m.kind).collect();
+        crate::analytics::record_exports(&self.base, &export_kinds);
         let made: Vec<Value> = made
             .iter()
             .map(|m| json!({"kind": m.kind, "path": m.path.display().to_string()}))
@@ -3668,11 +3575,7 @@ impl App {
         let artifacts = s.project.artifacts()?;
         let mut version = Sha256::new();
         // Export format revisions regenerate cached client files without changing source artifacts.
-        version.update(b"client-document-format-6-docx-rs-pptxgenjs-xlsx-deck-from-document");
-        // Turning the Keynote deck on makes new files that include it.
-        if s.plan().is_some_and(|p| p.keynote) {
-            version.update(b"keynote");
-        }
+        version.update(b"client-document-format-7-structured-deck-xlsx-charts");
         // A new look makes new files.
         if let Ok(Some(l)) = crate::look::load(&self.studio()?.project.root) {
             version.update(serde_json::to_vec(&l.look).unwrap_or_default());
@@ -3771,7 +3674,7 @@ impl App {
             // A folder with nothing in it is what an earlier try left when the tools were missing.
             let _ = std::fs::remove_dir(&out);
             notes = crate::clientfiles::make(
-                &self.file_tools(tools),
+                tools,
                 &out,
                 &name,
                 "",
@@ -3846,7 +3749,7 @@ impl App {
         if document.is_some() || deck.is_some() {
             let tmp = dir.join(format!(".final-{now}"));
             match crate::clientfiles::make(
-                &self.file_tools(tools),
+                tools,
                 &tmp,
                 &name,
                 "",
@@ -3858,7 +3761,7 @@ impl App {
                     for f in made {
                         let ext = f.path.extension().and_then(|e| e.to_str()).unwrap_or("bin");
                         let what = match f.kind {
-                            "deck" | "keynote" => "deck",
+                            "deck" => "deck",
                             "sheet" => "tables",
                             _ => "document",
                         };
@@ -3905,9 +3808,10 @@ impl App {
         }))
     }
 
-    /// Skills and MCP servers found under `home`, the ones this project selected, and what changed since.
+    /// Skills and MCP servers found under `home` plus SproutCrew's bundled knowledge-work skills,
+    /// the ones this project selected, and what changed since.
     pub fn discover_tools(&self, home: &std::path::Path) -> Result<Value, String> {
-        let found = crate::discovery::discover(home);
+        let found = crate::discovery::discover_with_builtins(home);
         let sel = crate::discovery::Selection::open(&self.studio()?.project.root)?;
         let drift: Vec<String> = sel
             .drift(&found)
@@ -3934,12 +3838,12 @@ impl App {
     }
 
     /// `kind` is `skill` or `mcp`.
-    /// The skills that suit these roles and are installed here, for the person to decide on.
+    /// The skills that suit these roles (bundled with SproutCrew or installed here), for the person to decide on.
     pub fn recommended_skills(
         home: &std::path::Path,
         roles: &[String],
     ) -> Vec<crate::recommend::Recommended> {
-        crate::recommend::for_roles(roles, &crate::discovery::discover(home))
+        crate::recommend::for_roles(roles, &crate::discovery::discover_with_builtins(home))
     }
 
     /// Adds web research as the plan's first step, or takes it away. It changes the plan, so it is approved.
@@ -3969,7 +3873,7 @@ impl App {
             .map(|r| {
                 let model = match *r {
                     "R12" => crate::catalog::DEFAULT_WRITING,
-                    "R3" => "claude-sonnet-5-5",
+                    "R3" | "R2" => "claude-sonnet-5-5",
                     _ => "gpt-6.1-terra",
                 };
                 (r.to_string(), model.to_string())
@@ -3989,7 +3893,7 @@ impl App {
             .ok_or(vec!["there is no plan".to_string()])?;
         let plan = if on {
             let on = self.web_assignment(&plan).ok_or_else(|| {
-                vec!["Web research needs an OpenRouter, Anthropic or OpenAI key. Connect one in Settings.".to_string()]
+                vec!["Web research needs an OpenRouter, Anthropic or OpenAI key, or Claude Code. Connect one in Settings.".to_string()]
             })?;
             self.fitted(crate::workflows::with_web_research(
                 plan,
@@ -4058,7 +3962,7 @@ impl App {
         kind: &str,
         name: &str,
     ) -> Result<(), String> {
-        let found = crate::discovery::discover(home);
+        let found = crate::discovery::discover_with_builtins(home);
         let mut sel = crate::discovery::Selection::open(&self.studio()?.project.root)?;
         match kind {
             "skill" => {
@@ -4066,11 +3970,17 @@ impl App {
                 // The text is kept with the project, so a run uses what was chosen.
                 let skill = found.skills.iter().find(|s| s.name == name);
                 match skill {
-                    Some(s) => crate::recommend::keep(
-                        &self.studio()?.project.root,
-                        &s.sha256,
-                        &std::fs::read_to_string(home.join(&s.path)).map_err(|e| e.to_string())?,
-                    ),
+                    Some(s) => {
+                        let body = if s.source == crate::builtin_skills::SOURCE {
+                            crate::builtin_skills::text(&s.name)
+                                .ok_or_else(|| format!("built-in skill {:?} is missing", s.name))?
+                                .to_string()
+                        } else {
+                            std::fs::read_to_string(home.join(&s.path))
+                                .map_err(|e| e.to_string())?
+                        };
+                        crate::recommend::keep(&self.studio()?.project.root, &s.sha256, &body)
+                    }
                     None => Ok(()),
                 }
             }
@@ -4919,53 +4829,6 @@ mod tests {
         assert!(a.coordinator_dismiss("p9").is_err());
     }
 
-    #[test]
-    fn the_queue_step_becomes_outbox_drafts_spaced_out_and_never_approved_and_repeating_it_adds_none(
-    ) {
-        let mut a = app("queue");
-        let mut e = ReplayEngine;
-        a.create_project("case", "Write posts.", 1).unwrap();
-        a.propose(&mut e, 2).unwrap();
-        a.approve("Nitish", 3).unwrap();
-        let stage = a.state("replay").unwrap()["plan"]["stages"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert!(
-            a.queue_to_drafts(&stage, 1_800_000_000, 86_400).is_err(),
-            "no result yet"
-        );
-        let long = "x".repeat(400);
-        let md = format!("# Post 1\n\n- Text: First post.\n- Hashtags: #a\n\n# Post 2\n\n- Text: Second post.\n\n# Post 3\n\n- Text: {long}\n\n## Source warnings\n\n- src-4 asked.\n");
-        let (mut w, _) = crate::testkit::Script::new(&md, None);
-        a.run_stage(&mut w, &stage, 4).unwrap();
-        let r = a.queue_to_drafts(&stage, 1_800_000_000, 86_400).unwrap();
-        assert_eq!(r["created"].as_array().unwrap().len(), 2, "{r}");
-        assert_eq!(r["skipped"].as_array().unwrap().len(), 1, "{r}");
-        assert!(
-            r["skipped"][0]["reason"].as_str().unwrap().contains("280"),
-            "{r}"
-        );
-        let posts = a.state("replay").unwrap()["outbox"].clone();
-        assert_eq!(posts[0]["text"], "First post.\n\n#a");
-        assert_eq!(posts[0]["scheduled_at"], 1_800_000_000u64);
-        assert_eq!(posts[1]["scheduled_at"], 1_800_000_000u64 + 86_400);
-        assert!(posts
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|p| p["status"] == "draft"));
-        let again = a.queue_to_drafts(&stage, 1_800_000_000, 86_400).unwrap();
-        assert_eq!(again["created"].as_array().unwrap().len(), 0, "{again}");
-        assert!(
-            again["skipped"][0]["reason"]
-                .as_str()
-                .unwrap()
-                .contains("already"),
-            "{again}"
-        );
-    }
-
     /// An approved plan of four steps: a, then b and c side by side, then d, which waits for both.
     fn waves(tag: &str) -> App {
         let mut a = app(tag);
@@ -4987,41 +4850,15 @@ mod tests {
     }
 
     #[test]
-    fn keynote_builds_only_for_a_plan_that_allows_it_and_is_still_approved() {
-        let mut a = waves("keynote");
-        let can = crate::clientfiles::Tools {
-            typst: None,
-            keynote: true,
-        };
-        // Every plan ends in a deck, its own or one made from the document, so a plan with no deck step can take
-        // Keynote too (QA case 27).
-        a.set_keynote(true, 4).unwrap();
-        a.set_keynote(false, 4).unwrap();
-        let mut plan = a.studio().unwrap().plan().unwrap().clone();
-        plan.stages[3].id = "deck".into();
-        a.save_plan(serde_json::to_value(&plan).unwrap(), 5)
-            .unwrap();
-        a.approve("Nitish", 6).unwrap();
-        assert!(
-            !a.file_tools(&can).keynote,
-            "the approved plan does not allow it"
-        );
-        a.set_keynote(true, 7).unwrap();
-        assert!(
-            !a.file_tools(&can).keynote,
-            "turning it on needs a new approval"
-        );
-        a.approve("Nitish", 8).unwrap();
-        assert!(a.file_tools(&can).keynote);
-        let cannot = crate::clientfiles::Tools {
-            typst: None,
-            keynote: false,
-        };
-        assert!(
-            !a.file_tools(&cannot).keynote,
-            "a Mac without Keynote never gets it"
-        );
-        // An old plan with no keynote field reads as off, and an off plan does not write the field.
+    fn legacy_plan_with_removed_keynote_field_still_loads() {
+        let legacy = json!({
+            "brief": "Write a note.",
+            "stages": [{"id": "a", "title": "Step a", "owner_role": "writer", "guide": ""}],
+            "team": [{"role": "writer", "route": "R1", "model": "gpt-6-luna", "effort": "medium"}],
+            "keynote": true
+        });
+        let plan: crate::plan::Plan = serde_json::from_value(legacy).unwrap();
+        assert_eq!(plan.stages.len(), 1);
         assert!(!serde_json::to_string(&plan).unwrap().contains("keynote"));
     }
 
@@ -5523,7 +5360,7 @@ mod tests {
             .as_f64()
             .expect("seconds for t1");
         assert!(secs >= 0.0);
-        assert_eq!(s["timings"]["t1"]["route"], "R1");
+        assert_eq!(s["timings"]["t1"]["route"], "R5");
     }
 
     #[test]
@@ -5565,7 +5402,17 @@ mod tests {
         )
         .unwrap();
         let v = a.discover_tools(&home).unwrap();
-        assert_eq!(v["skills"][0]["name"], "review");
+        let names: Vec<&str> = v["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["name"].as_str())
+            .collect();
+        assert!(names.contains(&"review"), "local skill present: {names:?}");
+        assert!(
+            names.contains(&"consulting-memo"),
+            "bundled skill present: {names:?}"
+        );
         assert_eq!(v["selected"]["skills"], serde_json::json!([]));
         a.select_tool(&home, "skill", "review").unwrap();
         assert!(a.select_tool(&home, "skill", "nope").is_err());
@@ -5598,40 +5445,62 @@ mod tests {
     }
 
     #[test]
-    fn posts_go_through_the_outbox_to_a_fake_destination_only_after_approval_and_show_in_the_state()
-    {
-        let mut a = app("outbox");
-        a.create_project("case", "Announce the launch.", 1).unwrap();
-        let id = a.outbox_draft("Launch day is Friday.", 100).unwrap();
-        assert_eq!(a.state("replay").unwrap()["outbox"][0]["status"], "draft");
-        assert!(
-            a.outbox_send_due(200).unwrap().is_empty(),
-            "a draft is never sent"
-        );
-        a.outbox_approve(&id, "Nitish").unwrap();
-        assert!(a.outbox_send_due(50).unwrap().is_empty(), "not yet due");
-        let sent = a.outbox_send_due(100).unwrap();
-        assert_eq!(sent[0]["ok"], true);
-        let s = a.state("replay").unwrap();
-        assert_eq!(s["outbox"][0]["status"], "sent");
-        assert!(s["outbox"][0]["receipt"]["remote_id"]
-            .as_str()
-            .unwrap()
-            .starts_with("fake-"));
-        let log = std::fs::read_to_string(a.project_root().unwrap().join("fake-destination.log"))
+    fn analyze_source_profiles_csv_and_refuses_non_tabular_files() {
+        let mut a = app("analyze-src");
+        a.create_project("metrics", "Analyze Q3 metrics.", 1)
             .unwrap();
-        assert!(log.contains("Launch day is Friday."));
-        // Sending again changes nothing, and the same words at the same time cannot be drafted twice.
-        assert!(a.outbox_send_due(300).unwrap().is_empty());
-        assert!(a.outbox_draft("Launch day is Friday.", 100).is_err());
-        assert_eq!(
-            std::fs::read_to_string(a.project_root().unwrap().join("fake-destination.log"))
-                .unwrap(),
-            log
+        let root = a.project_root().unwrap();
+        let mut store = crate::sources::SourceStore::open(&root).unwrap();
+        let csv = store
+            .import(
+                "q3.csv",
+                b"Region,Revenue\nNorth,\"$1,200\"\nSouth,\"$800\"\n",
+            )
+            .unwrap();
+        let txt = store.import("notes.txt", b"Plain text note.").unwrap();
+        let out = a.analyze_source(&csv.id).unwrap();
+        assert_eq!(out["tables"][0]["rows"], 2);
+        assert_eq!(out["tables"][0]["stats"][1]["numeric"]["sum"], 2000.0);
+        assert!(a
+            .analyze_source(&txt.id)
+            .unwrap_err()
+            .contains("not a CSV or Excel"));
+    }
+
+    #[test]
+    fn delete_project_removes_folder_closes_open_project_cleans_links_and_blocks_traversal() {
+        let mut a = app("delete-proj");
+        a.create_project("alpha", "First brief.", 1).unwrap();
+        let alpha_root = a.project_root().unwrap();
+        assert!(alpha_root.is_dir());
+
+        a.create_project("beta", "Second brief.", 2).unwrap();
+        a.link_project("alpha").unwrap();
+        assert_eq!(a.linked_from("beta"), vec!["alpha".to_string()]);
+
+        // Refuse traversal, missing names, and symlinks.
+        assert!(a.delete_project("../escape").is_err());
+        assert!(a.delete_project("missing-one").is_err());
+
+        // Delete currently open project ("beta") and archived project ("alpha").
+        a.archive_project("alpha", 3).unwrap();
+        a.open_project("beta").unwrap();
+        a.delete_project("alpha").unwrap();
+        assert!(!alpha_root.exists(), "deleted archived folder must be gone");
+        assert!(
+            a.linked_from("beta").is_empty(),
+            "dangling link to deleted project must be cleaned"
         );
-        // Reopening shows the same.
-        a.open_project("case").unwrap();
-        assert_eq!(a.state("replay").unwrap()["outbox"][0]["status"], "sent");
+
+        let beta_root = a.project_root().unwrap();
+        a.delete_project("beta").unwrap();
+        assert!(!beta_root.exists(), "deleted active folder must be gone");
+        assert!(a.project_root().is_err(), "deleted open project is closed");
+        assert!(a.projects().is_empty());
+
+        // Recreating a project with the deleted name works cleanly.
+        a.create_project("alpha", "Brand new alpha.", 4).unwrap();
+        assert_eq!(a.projects(), vec!["alpha".to_string()]);
     }
 
     #[test]
@@ -6785,6 +6654,7 @@ mod tests {
                 "research_brief",
                 "app_development",
                 "social_publishing",
+                "strategy_plan",
                 "brainstorm",
                 "quick_brainstorm"
             ]
@@ -7944,8 +7814,15 @@ You can also reach us at [NEEDED: the support email address].
         let mut a = linked_pair("rec-skill");
         let r = App::recommended_skills(&home, &["builder".to_string()]);
         assert_eq!(r[0].skill, "frontend-design");
-        assert!(App::recommended_skills(&home, &["strategist".to_string()]).is_empty());
+        assert!(App::recommended_skills(&home, &["tester".to_string()]).is_empty());
+        let strat = App::recommended_skills(&home, &["strategist".to_string()]);
+        assert!(
+            strat.iter().any(|x| x.skill == "consulting-memo")
+                && strat.iter().any(|x| x.skill == "financial-model"),
+            "bundled knowledge-work skills are recommended even with no local CLI skills: {strat:?}"
+        );
         a.select_tool(&home, "skill", "frontend-design").unwrap();
+        a.select_tool(&home, "skill", "consulting-memo").unwrap();
         let root = a.project_root().unwrap();
         let chosen = crate::discovery::Selection::open(&root)
             .unwrap()
@@ -7954,6 +7831,9 @@ You can also reach us at [NEEDED: the support email address].
         let (text, names) = crate::recommend::guidance(&root, &chosen, "builder");
         assert_eq!(names, ["frontend-design"]);
         assert!(text.contains("Use bold type."));
+        let (memo_text, memo_names) = crate::recommend::guidance(&root, &chosen, "strategist");
+        assert_eq!(memo_names, ["consulting-memo"]);
+        assert!(memo_text.contains("Lead with the answer"));
     }
 
     #[test]

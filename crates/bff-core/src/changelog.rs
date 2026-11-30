@@ -298,6 +298,8 @@ pub fn build(studio: &Studio, now: u64) -> Result<String, String> {
         }
     }
     // Second opinions from a reviewer on another model, and what the person decided about each finding.
+    let timings = studio.timings()?;
+    let stored = studio.project.artifacts()?;
     for e in &events {
         match e.kind.as_str() {
             "review.received" => {
@@ -308,7 +310,9 @@ pub fn build(studio: &Studio, now: u64) -> Result<String, String> {
                     utc(e.at),
                     s(&e.payload, "reviewer")
                 ));
-                match e.payload["report"].as_array() {
+                // The report is stored whole, with the version it read. Older records held the findings alone.
+                let report = &e.payload["report"];
+                match report["findings"].as_array().or(report.as_array()) {
                     Some(f) if !f.is_empty() => {
                         for x in f {
                             o.push_str(&format!(
@@ -321,6 +325,47 @@ pub fn build(studio: &Studio, now: u64) -> Result<String, String> {
                         o.push('\n');
                     }
                     _ => o.push_str("No problems found.\n\n"),
+                }
+            }
+            // A revision by the result's owner after a second opinion. A step that simply ran again has no task here.
+            "artifact.changed" if e.payload["task"].is_string() => {
+                let task = s(&e.payload, "task");
+                let by = timings
+                    .iter()
+                    .find(|t| t.task == task)
+                    .map(|t| format!("{} on {} ({})", s(&e.payload, "by"), t.model, t.route))
+                    .unwrap_or_else(|| s(&e.payload, "by"));
+                o.push_str(&format!(
+                    "### Revision of {} on {} UTC, by {by}\n\n",
+                    s(&e.payload, "name"),
+                    utc(e.at)
+                ));
+                let text = |sha: &str| {
+                    stored
+                        .iter()
+                        .find(|a| a["sha256"].as_str() == Some(sha))
+                        .and_then(|a| a["file"].as_str())
+                        .and_then(|f| std::fs::read_to_string(root.join("artifacts").join(f)).ok())
+                };
+                match (
+                    text(&s(&e.payload, "base")),
+                    text(&s(&e.payload, "sha256")),
+                ) {
+                    (Some(old), Some(new)) => {
+                        let (lines, long) = diff(&old, &new);
+                        if lines.is_empty() {
+                            o.push_str(if long {
+                                "The text changed. It is too long to list line by line here; compare the two stored versions.\n\n"
+                            } else {
+                                "The text did not change.\n\n"
+                            });
+                        } else {
+                            o.push_str("What changed (`-` before, `+` after):\n\n```\n");
+                            o.push_str(&lines.join("\n"));
+                            o.push_str("\n```\n\n");
+                        }
+                    }
+                    _ => o.push_str("One of the two versions is no longer stored, so the change cannot be listed.\n\n"),
                 }
             }
             "review.decided" => {

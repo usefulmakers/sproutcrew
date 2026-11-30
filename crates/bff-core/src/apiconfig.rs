@@ -258,7 +258,9 @@ pub fn with_key_defaults(text: Option<&str>, route: &str) -> Result<String, Stri
         // Input is counted as one token a byte, about four times the real count, so 200,000 is roughly 50,000 real
         // tokens: room for a few long sources on any model OpenRouter lists.
         let (input, output) = if route == "R12" {
-            (200_000, 8_000)
+            // Output at 100,000, as Nitish set it on November 27, 2026: 8,000 left models that think no room to
+            // answer (docs/issues.md 156 and 162). Each request asks for no more than its model allows.
+            (200_000, 100_000)
         } else {
             KEY_DEFAULTS
         };
@@ -308,12 +310,24 @@ pub enum RouteState {
     Ready,
     NoKey,
     NotConfigured,
+    /// A key is saved and the provider refused it. The route does not run until a key is saved again.
+    Reconnect,
 }
 
 /// The state of every API route, for the interface.
 pub fn states(
     cfg: &BTreeMap<String, RouteConfig>,
     key_present: &dyn Fn(&str) -> bool,
+) -> Vec<(String, RouteState)> {
+    states_with(cfg, key_present, &|_| false)
+}
+
+/// [`states`], where `refused` says whether the provider refused the route's saved key (`connections::refused`).
+/// A refused route is never `Ready`, so no engine is made for it and nothing is sent on it.
+pub fn states_with(
+    cfg: &BTreeMap<String, RouteConfig>,
+    key_present: &dyn Fn(&str) -> bool,
+    refused: &dyn Fn(&str) -> bool,
 ) -> Vec<(String, RouteState)> {
     ["R3", "R5", "R8", "R9", "R10", "R11", "R12", "R13"]
         .iter()
@@ -324,6 +338,7 @@ pub fn states(
             let st = match (cfg.contains_key(*r), key) {
                 (false, _) => RouteState::NotConfigured,
                 (true, false) => RouteState::NoKey,
+                (true, true) if refused(r) => RouteState::Reconnect,
                 (true, true) => RouteState::Ready,
             };
             (r.to_string(), st)
@@ -337,7 +352,16 @@ pub fn ready_engines(
     key_present: &dyn Fn(&str) -> bool,
     make: &mut dyn FnMut(Provider, &RouteConfig) -> ApiEngine,
 ) -> Vec<(&'static str, Box<dyn Engine>)> {
-    states(cfg, key_present)
+    ready_engines_from(states(cfg, key_present), cfg, make)
+}
+
+/// [`ready_engines`] from route states already worked out, such as those of [`states_with`].
+pub fn ready_engines_from(
+    states: Vec<(String, RouteState)>,
+    cfg: &BTreeMap<String, RouteConfig>,
+    make: &mut dyn FnMut(Provider, &RouteConfig) -> ApiEngine,
+) -> Vec<(&'static str, Box<dyn Engine>)> {
+    states
         .into_iter()
         .filter(|(_, s)| *s == RouteState::Ready)
         .filter_map(|(r, _)| {
@@ -390,7 +414,7 @@ mod tests {
         // Input is counted as one token a byte, about four times the real count, so a step with a few long sources
         // still fits.
         assert_eq!(free["R12"]["max_input_tokens"], 200_000);
-        assert_eq!(free["R12"]["max_output_tokens"], 8_000);
+        assert_eq!(free["R12"]["max_output_tokens"], 100_000);
         let mine = r#"{"R3": {"max_input_tokens": 5, "max_output_tokens": 6}, "R10": {"max_input_tokens": 1, "max_output_tokens": 1}}"#;
         let kept = with_key_defaults(Some(mine), "R3").unwrap();
         assert_eq!(
@@ -441,7 +465,7 @@ mod tests {
     fn every_problem_is_reported_at_once() {
         let v = json!({
             "R4": {},
-            "R5": {"input_per_mtok_usd": 0.0, "output_per_mtok_usd": 1.0, "tool_call_usd": 0.0, "max_input_tokens": 10, "max_output_tokens": 99999, "max_tool_calls": 0, "max_request_usd": 1.0, "allowance_usd": 0.5, "extra": 1},
+            "R5": {"input_per_mtok_usd": 0.0, "output_per_mtok_usd": 1.0, "tool_call_usd": 0.0, "max_input_tokens": 10, "max_output_tokens": 100001, "max_tool_calls": 0, "max_request_usd": 1.0, "allowance_usd": 0.5, "extra": 1},
             "R8": {"input_per_mtok_usd": 1.0},
             "R9": "nope",
         });
@@ -477,6 +501,27 @@ mod tests {
         let keys = Keys(vec!["deepseek-api", "openai-api"]);
         let present = |n: &str| keys.get(n).is_some();
         let st: BTreeMap<String, RouteState> = states(&cfg, &present).into_iter().collect();
+        // A key the provider refused: the route waits to be connected again, and no engine is made for it.
+        let after: BTreeMap<String, RouteState> = states_with(&cfg, &|_| true, &|r| r == "R10")
+            .into_iter()
+            .collect();
+        assert_eq!(after["R10"], RouteState::Reconnect);
+        assert_eq!(after["R11"], RouteState::Ready);
+        let made = ready_engines_from(
+            states_with(&cfg, &|_| true, &|r| r == "R10"),
+            &cfg,
+            &mut |p, c| {
+                ApiEngine::new(
+                    p,
+                    Box::new(crate::http::HttpClient::for_models(&[p.host()])),
+                    Box::new(crate::keychain::Keychain::new()),
+                    c.bounds,
+                    c.prices,
+                    c.allowance_micro,
+                )
+            },
+        );
+        assert_eq!(made.iter().map(|(r, _)| *r).collect::<Vec<_>>(), ["R11"]);
         assert_eq!(st["R10"], RouteState::Ready);
         assert_eq!(st["R11"], RouteState::NoKey, "configured, no key");
         assert_eq!(
@@ -545,7 +590,7 @@ mod tests {
 
     #[test]
     fn token_limits_are_checked_and_mixing_in_one_dollar_setting_means_all_of_them_are_needed() {
-        let e = parse(&json!({"R5": {"max_input_tokens": 0, "max_output_tokens": 99999}}))
+        let e = parse(&json!({"R5": {"max_input_tokens": 0, "max_output_tokens": 100001}}))
             .unwrap_err()
             .join("\n");
         assert!(

@@ -9,7 +9,7 @@ type Decided = { project: string; at: number; kind: string; what: string; by: st
 
 /** The first screen (DESIGN_SPEC.md §10, A6): every decision across projects in a queue, and the open one beside it,
  *  decided here with the version the person read (§14). */
-export default function Board({ onOpen, onNew, onProjects, empty }: { onOpen: (item: DecisionItem, tab?: "work" | "material" | "team" | "share" | "usage") => void; onNew: () => void; onProjects: () => void; empty: boolean }) {
+export default function Board({ onOpen, onNew, onSample, onProjects, empty }: { onOpen: (item: DecisionItem, tab?: "work" | "material" | "team" | "share" | "usage") => void; onNew: () => void; onSample?: () => void; onProjects: () => void; empty: boolean }) {
   const [data, setData] = useState<Inbox | null>(null);
   const [error, setError] = useState("");
   const [pick, setPick] = useState<string | null>(null);
@@ -81,9 +81,13 @@ export default function Board({ onOpen, onNew, onProjects, empty }: { onOpen: (i
   // First launch: no project yet, and so nothing can be waiting.
   if (empty && data && data.items.length === 0 && data.errors.length === 0) return (
     <div className="bd-empty">
-      <h2>Nothing runs until you approve it</h2>
-      <p className="lede">Every plan, change, write and finished result waits for you here.</p>
-      <button className="primary" onClick={onNew}>Start a project <kbd>⌘N</kbd></button>
+      <h2>Finished docs, decks, and spreadsheets — checked by a second AI.</h2>
+      <p className="lede">Write a brief, review the exact plan and cost limit, and approve before anything runs. Every decision waits for you here.</p>
+      <div className="actions tight">
+        <button className="primary" onClick={onNew}>Start a project <kbd>⌘N</kbd></button>
+        {onSample && <button onClick={onSample}>Explore sample project</button>}
+      </div>
+      {onSample && <p className="muted">Try the bundled launch plan without an API key to inspect real Word, PDF, PowerPoint, and Excel files.</p>}
     </div>
   );
   const unread = data?.errors ?? [];
@@ -114,6 +118,7 @@ export default function Board({ onOpen, onNew, onProjects, empty }: { onOpen: (i
                 if (after && keyOf(after) !== keyOf(open)) choose(after, true);
                 if (line) setSaid(`${line}${after && keyOf(after) !== keyOf(open) ? ` Next: ${after.title}.` : ""}`);
                 void refresh();
+                window.dispatchEvent(new Event("bff:attention"));
               }} /> : data && <div className="bd-scroll"><p className="muted">Nothing is open.</p></div>}
       </section>
       <p className="vh" role="status" aria-live="polite">{said}</p>
@@ -131,7 +136,7 @@ function QueueGroup({ g, open, toggle, current, choose }: { g: Group; open: bool
         return <li key={keyOf(i)}><button id={`bd-${keyOf(i)}`} className="bd-row" aria-current={on ? "true" : undefined} onClick={() => choose(i)}>
           <span className={`bd-tile ${g.tone}`} aria-hidden="true">{k.glyph}</span>
           <span className="bd-title">{i.title}</span>
-          <span className="bd-meta">{k.word} · {i.project}{i.step_title ? ` · ${i.step_title}` : ""}</span>
+          <span className="bd-meta">{[k.word, i.project, i.step_title, lastActivity(i.at)].filter(Boolean).join(" · ")}</span>
         </button></li>;
       })}</ul>
     </details>

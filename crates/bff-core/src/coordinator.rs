@@ -1124,7 +1124,6 @@ mod tests {
             ],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         };
         s.set_plan(plan, 5).unwrap();
         s.approve("Nitish", 6).unwrap();
@@ -1795,7 +1794,6 @@ mod tests {
             }],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         }
     }
     fn changes(v: Vec<Value>) -> Vec<Change> {

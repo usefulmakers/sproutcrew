@@ -66,7 +66,7 @@ fn stage_ids(s: &Value) -> Vec<String> {
 #[test]
 fn every_use_case_runs_end_to_end_and_each_step_is_told_the_files_and_the_steps_before_it() {
     let uc = App::use_cases();
-    assert_eq!(uc.as_array().unwrap().len(), 8);
+    assert_eq!(uc.as_array().unwrap().len(), 9);
     for u in uc.as_array().unwrap() {
         let id = u["id"].as_str().unwrap();
         let base = scratch(id);

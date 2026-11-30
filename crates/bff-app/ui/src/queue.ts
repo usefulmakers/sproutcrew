@@ -1,6 +1,6 @@
 /** The board's queue (DESIGN_SPEC.md §10): what the core's decision inbox sends, grouped and ordered by risk. */
 
-export type DecisionItem = { project: string; stage: string; id: string; tier: string; kind: string; title: string; anchor: string; step_title?: string };
+export type DecisionItem = { project: string; stage: string; id: string; tier: string; kind: string; title: string; anchor: string; step_title?: string; at?: number };
 export type Inbox = { items: DecisionItem[]; errors: { project: string; error: string }[] };
 
 export type GroupId = "approve" | "answer" | "failed" | "review";
@@ -39,14 +39,15 @@ export const riskWord = (tier: string) => ({ destructive: "Changes or deletes so
 
 export type Group = { id: GroupId; label: string; tone: Tone; items: DecisionItem[] };
 
-/** Groups in the spec's order, each ordered by risk. The core sends no time yet, so within one risk its own order stays. */
+/** Groups in the spec's order. Within a group the newest item comes first (`at`, when it came to need the person);
+ *  items of the same time go by risk, destructive first, and then in the core's order. */
 export function boardGroups(items: DecisionItem[]): Group[] {
   return GROUPS.map((g) => ({
     ...g,
     items: items
       .map((item, at) => ({ item, at }))
       .filter(({ item }) => kindOf(item.kind).group === g.id)
-      .sort((a, b) => (RISK[a.item.tier] ?? 3) - (RISK[b.item.tier] ?? 3) || a.at - b.at)
+      .sort((a, b) => (b.item.at ?? 0) - (a.item.at ?? 0) || (RISK[a.item.tier] ?? 3) - (RISK[b.item.tier] ?? 3) || a.at - b.at)
       .map(({ item }) => item),
   })).filter((g) => g.items.length > 0);
 }

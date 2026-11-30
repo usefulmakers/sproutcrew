@@ -107,7 +107,8 @@ pub struct Bounds {
     pub max_cost_micro: u64,
 }
 
-pub const OUTPUT_HARD_CAP: u64 = 32_768;
+// Raised from 32,768 when Nitish set OpenRouter's output bound to 100,000 (November 27, 2026, docs/issues.md 162).
+pub const OUTPUT_HARD_CAP: u64 = 100_000;
 
 /// Results asked of OpenRouter's web plugin for one search. Up to 10 are covered by its per-search price.
 pub const OPENROUTER_SEARCH_RESULTS: u32 = 8;
@@ -393,6 +394,12 @@ pub fn build(provider: Provider, job: &Job, b: &Bounds, p: &Prices) -> Result<Bu
             if provider == Provider::OpenRouter {
                 // No silent rerouting to another provider, and no provider that keeps the data.
                 body["provider"] = json!({"allow_fallbacks": false, "data_collection": "deny"});
+                // Thinking counts against `max_tokens`, and the effort sets its share: about 20, 50 or 80 percent
+                // (OpenRouter's reasoning-tokens guide, read November 27, 2026). Without it a model's own default
+                // applies, which can use the whole limit and leave no answer (docs/issues.md 156).
+                if ["low", "medium", "high"].contains(&job.effort.as_str()) {
+                    body["reasoning"] = json!({"effort": job.effort});
+                }
                 if job.no_retention {
                     // Only endpoints that keep no prompts or answers (OpenRouter's zero data retention routing).
                     body["provider"]["zdr"] = json!(true);
@@ -455,7 +462,7 @@ pub fn build(provider: Provider, job: &Job, b: &Bounds, p: &Prices) -> Result<Bu
 }
 
 /// Checks a pasted key with the provider's list of models, which costs nothing, before it is saved. Only the
-/// providers with a key screen (Anthropic and OpenAI) are checked this way.
+/// providers with a key screen are checked this way.
 pub fn check_key(
     provider: Provider,
     secret: &str,
@@ -478,6 +485,11 @@ pub fn check_key(
         Provider::Gemini => (
             "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
             vec![("x-goog-api-key".to_string(), secret.to_string())],
+        ),
+        // The model list is the same call OpenAI's check makes. It returns nothing about the account.
+        Provider::Xai => (
+            "https://api.x.ai/v1/models",
+            vec![("Authorization".to_string(), format!("Bearer {secret}"))],
         ),
         other => return Err(format!("{} keys are not checked here", other.name())),
     };
@@ -526,6 +538,82 @@ pub struct Parsed {
     pub tool_calls: u32,
 }
 
+/// The tokens one answer used, as the provider reported them. Thinking is part of output, and is `None` where the
+/// provider does not list it apart (Anthropic). Read from every answer that came back, used or not, so the tokens a
+/// failed answer cost are known too (docs/issues.md 163).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenSplit {
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub thinking: Option<u64>,
+}
+
+impl TokenSplit {
+    /// The output to count against limits. Thinking is meant to be part of output, but DeepSeek V4 Flash on
+    /// OpenRouter reported more thinking than output twice on November 27, 2026 (401 against 355, 335 against
+    /// 301), and its reported cost fitted output plus thinking. Where thinking is larger, output cannot hold it, so
+    /// both are counted (docs/issues.md 163).
+    pub fn charged_output(&self) -> Option<u64> {
+        match (self.output, self.thinking) {
+            (Some(o), Some(t)) if t > o => Some(o + t),
+            (o, _) => o,
+        }
+    }
+}
+
+pub fn token_split(provider: Provider, body: &Value) -> TokenSplit {
+    let u = |v: &Value| v.as_u64();
+    match provider {
+        Provider::Anthropic => {
+            let x = &body["usage"];
+            // Cache reads and writes are listed apart from `input_tokens`. They are charged at the input price,
+            // which is never less than their own.
+            TokenSplit {
+                input: u(&x["input_tokens"]).map(|i| {
+                    i + u(&x["cache_read_input_tokens"]).unwrap_or(0)
+                        + u(&x["cache_creation_input_tokens"]).unwrap_or(0)
+                }),
+                output: u(&x["output_tokens"]),
+                thinking: None,
+            }
+        }
+        Provider::OpenAi => {
+            let x = &body["usage"];
+            TokenSplit {
+                input: u(&x["input_tokens"]),
+                output: u(&x["output_tokens"]),
+                thinking: u(&x["output_tokens_details"]["reasoning_tokens"]),
+            }
+        }
+        Provider::Xai
+        | Provider::DeepSeek
+        | Provider::Kimi
+        | Provider::OpenRouter
+        | Provider::Custom => {
+            let x = &body["usage"];
+            TokenSplit {
+                input: u(&x["prompt_tokens"]),
+                output: u(&x["completion_tokens"]),
+                thinking: u(&x["completion_tokens_details"]["reasoning_tokens"]),
+            }
+        }
+        Provider::Gemini => {
+            let m = &body["usageMetadata"];
+            // Thinking is listed apart from the answer and charged as output (Google's thinking guide, read
+            // November 27, 2026), so it is added in. Before then it was left out of the count.
+            let thinking = u(&m["thoughtsTokenCount"]);
+            TokenSplit {
+                input: u(&m["promptTokenCount"]),
+                output: u(&m["responseTokenCount"])
+                    .or_else(|| u(&m["candidatesTokenCount"]))
+                    .map(|o| o + thinking.unwrap_or(0))
+                    .or(thinking),
+                thinking,
+            }
+        }
+    }
+}
+
 pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
     if !body.is_object() {
         return Err("the answer is not a JSON object".into());
@@ -533,7 +621,7 @@ pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
     let u = |v: &Value| v.as_u64();
     let mut citations = Vec::new();
     let mut tool_calls = 0;
-    let (text, input_tokens, output_tokens, reported_micro) = match provider {
+    let (text, reported_micro) = match provider {
         Provider::Anthropic => {
             if body["type"] == "error" {
                 return Err(format!(
@@ -576,13 +664,7 @@ pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
             }
             let usage = &body["usage"];
             tool_calls = u(&usage["server_tool_use"]["web_search_requests"]).unwrap_or(0) as u32;
-            // Cache reads and writes are listed apart from `input_tokens`. They are charged at the input price,
-            // which is never less than their own.
-            let input = u(&usage["input_tokens"]).map(|i| {
-                i + u(&usage["cache_read_input_tokens"]).unwrap_or(0)
-                    + u(&usage["cache_creation_input_tokens"]).unwrap_or(0)
-            });
-            (text, input, u(&usage["output_tokens"]), None)
+            (text, None)
         }
         Provider::OpenAi => {
             if let Some(e) = body.get("error").filter(|e| !e.is_null()) {
@@ -625,12 +707,7 @@ pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
                     }
                 }
             }
-            (
-                text,
-                u(&body["usage"]["input_tokens"]),
-                u(&body["usage"]["output_tokens"]),
-                None,
-            )
+            (text, None)
         }
         Provider::Xai
         | Provider::DeepSeek
@@ -641,6 +718,15 @@ pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
                 .as_str()
                 .unwrap_or("")
                 .to_string();
+            if body["choices"][0]["finish_reason"] == "length" {
+                // As on Anthropic's route, an answer cut off at the output limit is not used. With no text at
+                // all, the model spent the limit thinking (docs/issues.md 156).
+                return Err(if text.trim().is_empty() {
+                    "the model used its whole output limit thinking and wrote no answer. Choose a lower effort or another model for this step".into()
+                } else {
+                    "the answer was cut off at the output limit".into()
+                });
+            }
             // OpenRouter's web plugin reports the pages it used in the OpenAI annotation shape.
             for a in body["choices"][0]["message"]["annotations"]
                 .as_array()
@@ -665,12 +751,7 @@ pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
                     .map(|c| (c * 1_000_000.0).round() as u64),
                 _ => None,
             };
-            (
-                text,
-                u(&usage["prompt_tokens"]),
-                u(&usage["completion_tokens"]),
-                reported,
-            )
+            (text, reported)
         }
         Provider::Gemini => {
             let parts = body["candidates"][0]["content"]["parts"].as_array();
@@ -685,22 +766,17 @@ pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
                 .flatten()
                 .filter_map(|p| p["text"].as_str())
                 .collect();
-            let m = &body["usageMetadata"];
-            (
-                text,
-                u(&m["promptTokenCount"]),
-                u(&m["responseTokenCount"]).or_else(|| u(&m["candidatesTokenCount"])),
-                None,
-            )
+            (text, None)
         }
     };
+    let split = token_split(provider, body);
     if text.trim().is_empty() {
         return Err("the answer has no text".into());
     }
     Ok(Parsed {
         text,
-        input_tokens,
-        output_tokens,
+        input_tokens: split.input,
+        output_tokens: split.charged_output(),
         reported_micro,
         citations,
         tool_calls,
@@ -1071,7 +1147,13 @@ mod tests {
             !last.url.contains("AIza"),
             "the key never goes in the address"
         );
-        assert!(check_key(Provider::Xai, "x", &mut ok).is_err());
+        assert!(check_key(Provider::Xai, "xai-test", &mut ok).is_ok());
+        let last = ok.1.lock().unwrap().last().unwrap().clone();
+        assert_eq!(last.url, "https://api.x.ai/v1/models");
+        assert!(last
+            .headers
+            .contains(&("Authorization".into(), "Bearer xai-test".into())));
+        assert!(check_key(Provider::Kimi, "x", &mut ok).is_err());
     }
 
     #[test]
@@ -1626,5 +1708,97 @@ mod tests {
             "reasoning is not an answer"
         );
         assert!(parse(Provider::Kimi, &json!({"choices": []})).is_err());
+    }
+
+    #[test]
+    fn an_answer_cut_off_at_the_output_limit_is_refused_with_its_reason() {
+        // DeepSeek and Gemini on OpenRouter spent the whole limit thinking and wrote nothing (docs/issues.md 156).
+        let thinking = json!({"choices": [{"message": {"content": "", "reasoning": "first..."}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 90000, "completion_tokens": 8000}});
+        let e = parse(Provider::OpenRouter, &thinking).unwrap_err();
+        assert!(
+            e.contains("whole output limit") && e.contains("lower effort"),
+            "{e}"
+        );
+        let cut = json!({"choices": [{"message": {"content": "Half an ans"}, "finish_reason": "length"}]});
+        assert_eq!(
+            parse(Provider::DeepSeek, &cut).unwrap_err(),
+            "the answer was cut off at the output limit"
+        );
+        let whole =
+            json!({"choices": [{"message": {"content": "All of it."}, "finish_reason": "stop"}]});
+        assert_eq!(
+            parse(Provider::OpenRouter, &whole).unwrap().text,
+            "All of it."
+        );
+    }
+
+    #[test]
+    fn openrouter_is_sent_the_step_effort_so_thinking_leaves_room_for_the_answer() {
+        let mut j = job("deepseek/deepseek-v4.1-flash");
+        j.effort = "medium".into();
+        let b = build(Provider::OpenRouter, &j, &BOUNDS, &PRICES).unwrap();
+        assert_eq!(b.body["reasoning"]["effort"], "medium");
+        j.effort = "ultra".into();
+        let b = build(Provider::OpenRouter, &j, &BOUNDS, &PRICES).unwrap();
+        assert!(
+            b.body.get("reasoning").is_none(),
+            "only efforts OpenRouter knows are sent"
+        );
+    }
+
+    #[test]
+    fn each_provider_s_input_output_and_thinking_tokens_are_read_from_its_answer() {
+        let or = json!({"choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 9000, "completion_tokens": 8000, "completion_tokens_details": {"reasoning_tokens": 8000}}});
+        let s = token_split(Provider::OpenRouter, &or);
+        assert_eq!(
+            (s.input, s.output, s.thinking),
+            (Some(9000), Some(8000), Some(8000))
+        );
+        assert!(
+            parse(Provider::OpenRouter, &or).is_err(),
+            "unusable, yet its tokens are known"
+        );
+        let oa = json!({"usage": {"input_tokens": 100, "output_tokens": 60, "output_tokens_details": {"reasoning_tokens": 40}}});
+        assert_eq!(token_split(Provider::OpenAi, &oa).thinking, Some(40));
+        let an = json!({"usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 10}});
+        let a = token_split(Provider::Anthropic, &an);
+        assert_eq!((a.input, a.output, a.thinking), (Some(110), Some(50), None));
+        // Gemini lists thinking apart from the answer and charges it as output.
+        let ge = json!({"candidates": [{"content": {"parts": [{"text": "Hi"}]}}],
+            "usageMetadata": {"promptTokenCount": 30, "candidatesTokenCount": 5, "thoughtsTokenCount": 700}});
+        let g = token_split(Provider::Gemini, &ge);
+        assert_eq!(
+            (g.input, g.output, g.thinking),
+            (Some(30), Some(705), Some(700))
+        );
+        assert_eq!(
+            parse(Provider::Gemini, &ge).unwrap().output_tokens,
+            Some(705)
+        );
+        assert_eq!(
+            token_split(Provider::Kimi, &json!({})),
+            TokenSplit::default()
+        );
+        // More thinking than output means output left it out, so limits count both.
+        let ds = json!({"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 139, "completion_tokens": 355, "completion_tokens_details": {"reasoning_tokens": 401}}});
+        assert_eq!(
+            token_split(Provider::OpenRouter, &ds).output,
+            Some(355),
+            "recorded as reported"
+        );
+        assert_eq!(
+            parse(Provider::OpenRouter, &ds).unwrap().output_tokens,
+            Some(756)
+        );
+        let oa = json!({"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "x"}]}],
+            "usage": {"input_tokens": 1, "output_tokens": 60, "output_tokens_details": {"reasoning_tokens": 40}}});
+        assert_eq!(
+            parse(Provider::OpenAi, &oa).unwrap().output_tokens,
+            Some(60),
+            "thinking inside output is not added twice"
+        );
     }
 }

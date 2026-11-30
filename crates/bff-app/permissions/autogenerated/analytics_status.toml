@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analytics-status"
+description = "Enables the analytics_status command without any pre-configured scope."
+commands.allow = ["analytics_status"]
+
+[[permission]]
+identifier = "deny-analytics-status"
+description = "Denies the analytics_status command without any pre-configured scope."
+commands.deny = ["analytics_status"]

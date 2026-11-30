@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { capStop, costParts, heldStop, plainWhy } from "../src/failures.ts";
+import { capStop, costParts, heldStop, plainWhy, refusedKey } from "../src/failures.ts";
 
 const timeout =
   "stopped: OpenRouter did not answer within 5 minutes, so SproutCrew cannot tell whether the request was charged. It counted the most the request could have cost and stopped all AI work, so nothing more is spent until you have checked.";
@@ -28,6 +28,18 @@ test("the cost meter rounds the figure and says how many requests have no known 
   assert.deepEqual(costParts("$0.004381"), { center: "under $0.01", sub: "As reported by the provider" });
   assert.deepEqual(costParts("$1.2 (3 entries unknown)"), { center: "$1.20", sub: "Plus 3 requests whose cost is not known" });
   assert.equal(costParts("$0").center, "$0");
+});
+
+test("a refused key names the provider on the step it stopped and on every step held after it", () => {
+  const first = "billing route stop: the API key was refused by Anthropic (status 401)";
+  const after = "stopped: AI work is on hold. Anthropic refused the saved API key. Save a working key for Anthropic in Settings → AI connections, and AI work can go on.";
+  for (const why of [first, after]) {
+    assert.equal(refusedKey(why), "Anthropic");
+    assert.equal(heldStop(why), true);
+    assert.equal(plainWhy(why), "Anthropic refused the saved API key.");
+  }
+  assert.equal(refusedKey(held), "");
+  assert.equal(refusedKey("the API answered status 400"), "");
 });
 
 test("a stop held for the app's own cap is told apart, so its way on is a higher cap and not a restart", () => {

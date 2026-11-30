@@ -72,6 +72,16 @@ pub fn project_book(root: &Path) -> std::sync::Arc<std::sync::Mutex<SpendBook>> 
         .clone()
 }
 
+/// Drops any cached dollar book for a deleted project so recreating a project with the same name
+/// starts fresh at $0 spent.
+pub fn forget_project_book(root: &Path) {
+    let mut all = PROJECT_BOOKS.lock().expect("project books");
+    all.remove(root);
+    if let Ok(canon) = root.canonicalize() {
+        all.remove(&canon);
+    }
+}
+
 /// A key no other hold in this run of the app has used.
 pub fn hold_key(step: &str) -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

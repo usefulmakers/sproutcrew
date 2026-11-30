@@ -4,13 +4,18 @@ use std::path::Path;
 
 pub const MAX_INPUT_BYTES: usize = 1_000_000;
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Span {
     pub text: String,
+    #[serde(default)]
     pub bold: bool,
+    #[serde(default)]
     pub italic: bool,
+    #[serde(default)]
     pub code: bool,
+    #[serde(default)]
     pub strike: bool,
+    #[serde(default)]
     pub link: Option<String>,
 }
 
@@ -224,7 +229,11 @@ pub fn parse(title: &str, subtitle: &str, markdown: &str) -> Result<Document, St
         match event {
             Event::Start(Tag::Paragraph | Tag::HtmlBlock) => {
                 flush(&mut block, &mut document);
-                block.kind = "paragraph".into();
+                block.kind = if quote > 0 && lists.is_empty() {
+                    "quote".into()
+                } else {
+                    "paragraph".into()
+                };
                 block.indent = lists.len() + quote;
                 if block.marker.is_empty() {
                     block.marker = std::mem::take(&mut marker);
@@ -238,9 +247,16 @@ pub fn parse(title: &str, subtitle: &str, markdown: &str) -> Result<Document, St
                 block.kind = "heading".into();
                 block.level = level as usize;
             }
-            Event::Start(Tag::CodeBlock(_)) => {
+            Event::Start(Tag::CodeBlock(kind)) => {
                 flush(&mut block, &mut document);
-                block.kind = "code".into();
+                block.kind = match kind {
+                    pulldown_cmark::CodeBlockKind::Fenced(lang)
+                        if lang.trim().eq_ignore_ascii_case("chart") =>
+                    {
+                        "chart".into()
+                    }
+                    _ => "code".into(),
+                };
             }
             Event::Start(Tag::BlockQuote(_)) => {
                 flush(&mut block, &mut document);
@@ -382,10 +398,87 @@ pub fn parse(title: &str, subtitle: &str, markdown: &str) -> Result<Document, St
 }
 
 const FONT: &str = "Helvetica Neue";
-const BLUE: &str = "3347E0";
+const BLUE: &str = "1B4DFF";
+
+fn cell_plain(runs: &[Span]) -> String {
+    runs.iter()
+        .map(|s| s.text.as_str())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Proportional column weights based on observed header, longest unbroken token, and cell lengths,
+/// bounded so narrow numeric columns never break mid-number and wide narrative columns get breathing room.
+pub(crate) fn column_weights(rows: &[Vec<Vec<Span>>], columns: usize) -> Vec<usize> {
+    let num_cols = numeric_columns(rows, columns);
+    let mut weights = vec![8usize; columns];
+    for (col, weight) in weights.iter_mut().enumerate() {
+        let mut lens: Vec<usize> = Vec::with_capacity(rows.len());
+        let mut longest_word = 0usize;
+        let mut max_len = 0usize;
+        for r in rows {
+            let text = r.get(col).map(|c| cell_plain(c)).unwrap_or_default();
+            let char_len = text.chars().count();
+            max_len = max_len.max(char_len);
+            for word in text.split_whitespace() {
+                longest_word = longest_word.max(word.chars().count());
+            }
+            lens.push(char_len);
+        }
+        lens.sort_unstable();
+        let p85 = lens
+            .get((lens.len().saturating_sub(1) * 85) / 100)
+            .copied()
+            .unwrap_or(8);
+        let head = rows
+            .first()
+            .and_then(|r| r.get(col))
+            .map(|c| cell_plain(c).chars().count())
+            .unwrap_or(8);
+        let min_token = (longest_word + 2).min(20);
+        let base = if num_cols.get(col).copied().unwrap_or(false) {
+            // Numeric columns need room for their widest value (e.g. "-$145,500") without wrapping.
+            max_len.saturating_add(2).max(head).max(min_token)
+        } else {
+            head.max(p85).max(min_token)
+        };
+        *weight = base.clamp(8, 44);
+    }
+    weights
+}
+
+/// Identifies columns whose body cells are predominantly numeric (for right alignment in Word and PDF).
+pub(crate) fn numeric_columns(rows: &[Vec<Vec<Span>>], columns: usize) -> Vec<bool> {
+    let body = if rows.len() > 1 { &rows[1..] } else { &[] };
+    (0..columns)
+        .map(|col| {
+            if body.is_empty() {
+                return false;
+            }
+            let mut non_empty = 0usize;
+            let mut numeric = 0usize;
+            for r in body {
+                let text = r.get(col).map(|c| cell_plain(c)).unwrap_or_default();
+                if !text.is_empty() {
+                    non_empty += 1;
+                    if crate::charts::parse_numeric_cell(&text).is_some() {
+                        numeric += 1;
+                    }
+                }
+            }
+            non_empty > 0 && numeric * 4 >= non_empty * 3
+        })
+        .collect()
+}
 
 /// Only fixed template expressions carry Typst authority; every content string is quoted data.
 pub fn typst_body(document: &Document) -> String {
+    typst_body_with_charts(document, &[])
+}
+
+/// Renders Typst body markup, optionally embedding pre-written SVG chart files keyed by block index.
+pub fn typst_body_with_charts(document: &Document, chart_files: &[(usize, String)]) -> String {
     fn quoted(text: &str) -> String {
         serde_json::to_string(text).expect("text serialization")
     }
@@ -413,13 +506,17 @@ pub fn typst_body(document: &Document) -> String {
             })
             .collect()
     }
+    let accent = &document.look.accent;
     let mut source = String::new();
-    for block in &document.blocks {
+    for (idx, block) in document.blocks.iter().enumerate() {
         let text = inline(&block.runs);
         match block.kind.as_str() {
-            "heading" => source.push_str(&format!("#heading(level: {})[{text}]\n\n", block.level)),
+            "heading" => source.push_str(&format!(
+                "#heading(level: {})[#text(fill: rgb(\"#{accent}\"))[{text}]]\n\n",
+                block.level
+            )),
             "code" => source.push_str(&format!(
-                "#raw({}, block: true)\n\n",
+                "#block(width: 100%, inset: 9pt, radius: 4pt, fill: rgb(\"#f8fafc\"), stroke: 0.5pt + rgb(\"#e2e8f0\"))[#raw({}, block: true)]\n\n",
                 quoted(
                     &block
                         .runs
@@ -428,34 +525,72 @@ pub fn typst_body(document: &Document) -> String {
                         .collect::<String>()
                 )
             )),
-            "rule" => source.push_str("#line(length: 100%, stroke: 0.5pt + gray)\n\n"),
+            "chart" => {
+                // Rendered via SVG chart file below when valid; otherwise skip raw JSON noise.
+            }
+            "quote" => source.push_str(&format!(
+                "#block(width: 100%, inset: (left: 12pt, right: 10pt, top: 8pt, bottom: 8pt), fill: rgb(\"#f8fafc\"), stroke: (left: 2.5pt + rgb(\"#{accent}\")))[{text}]\n\n"
+            )),
+            "rule" => source.push_str("#line(length: 100%, stroke: 0.6pt + rgb(\"#cbd5e1\"))\n\n"),
             "table" => {
                 let columns = block.rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
+                let weights = column_weights(&block.rows, columns);
+                let num_cols = numeric_columns(&block.rows, columns);
+                let col_spec: String = weights.iter().map(|w| format!("{w}fr,")).collect();
+                let align_spec: String = num_cols
+                    .iter()
+                    .map(|&n| if n { "right," } else { "left," })
+                    .collect();
+                let (inset_x, inset_y) = if columns >= 6 { (5, 5) } else { (7, 6) };
+                let table_prefix = if columns >= 6 {
+                    source.push_str("#{\nset text(size: 8.5pt)\n");
+                    "table"
+                } else {
+                    "#table"
+                };
                 source.push_str(&format!(
-                    "#table(columns: ({}), inset: 6pt, stroke: 0.5pt + rgb(\"c8ced8\"),\n",
-                    "1fr,".repeat(columns)
+                    "{table_prefix}(columns: ({col_spec}), align: ({align_spec}), inset: (x: {inset_x}pt, y: {inset_y}pt), fill: (x, y) => if y == 0 {{ rgb(\"#f1f5f9\") }} else if calc.even(y) {{ rgb(\"#f8fafc\") }} else {{ white }}, stroke: (x, y) => (bottom: if y == 0 {{ 1pt + rgb(\"#94a3b8\") }} else {{ 0.5pt + rgb(\"#e2e8f0\") }}),\n"
                 ));
                 for (i, row) in block.rows.iter().enumerate() {
+                    let is_total = i > 0
+                        && row
+                            .first()
+                            .is_some_and(|c| crate::charts::is_total_label(&cell_plain(c)));
                     if i == 0 {
                         source.push_str("table.header(");
                     }
                     for col in 0..columns {
-                        let cell = inline(row.get(col).map(Vec::as_slice).unwrap_or(&[]));
-                        source.push_str(&if i == 0 {
-                            format!("[#strong[{cell}]],")
+                        let raw_spans = row.get(col).map(Vec::as_slice).unwrap_or(&[]);
+                        let cell = inline(raw_spans);
+                        let is_num_body = i > 0
+                            && num_cols.get(col).copied().unwrap_or(false)
+                            && cell_plain(raw_spans).chars().count() <= 20;
+                        let rendered = if i == 0 || is_total {
+                            if is_num_body {
+                                format!("[#box[#strong[{cell}]]],")
+                            } else {
+                                format!("[#strong[{cell}]],")
+                            }
+                        } else if is_num_body {
+                            format!("[#box[{cell}]],")
                         } else {
                             format!("[{cell}],")
-                        });
+                        };
+                        source.push_str(&rendered);
                     }
                     if i == 0 {
                         source.push_str("),");
                     }
                     source.push('\n');
                 }
-                source.push_str(")\n\n");
+                source.push_str(")\n");
+                if columns >= 6 {
+                    source.push_str("}\n");
+                }
+                source.push('\n');
             }
             "notes" => source.push_str(&format!(
-                "#block(inset: 6pt, fill: rgb(\"f7f3ec\"))[#strong[Notes: ]{text}]\n\n"
+                "#block(inset: 8pt, radius: 4pt, fill: rgb(\"#f8fafc\"), stroke: 0.5pt + rgb(\"#e2e8f0\"))[#strong[Notes: ]{text}]\n\n"
             )),
             _ => {
                 let marker = if block.marker.is_empty() {
@@ -468,6 +603,12 @@ pub fn typst_body(document: &Document) -> String {
                     block.indent * 12
                 ));
             }
+        }
+        if let Some((_, file)) = chart_files.iter().find(|(bi, _)| *bi == idx) {
+            source.push_str(&format!(
+                "#v(0.4em)\n#image({}, width: 100%)\n#v(0.6em)\n\n",
+                quoted(file)
+            ));
         }
     }
     source
@@ -604,7 +745,38 @@ pub fn word(document: &Document, out: &Path) -> Result<(), String> {
                 .outline_lvl(level - 1),
         );
     }
-    for block in &document.blocks {
+    let doc_charts = crate::charts::charts_for_document(document);
+    doc = doc.footer(
+        Footer::new().add_paragraph(
+            Paragraph::new()
+                .align(AlignmentType::Right)
+                .add_run(
+                    Run::new()
+                        .size(18)
+                        .color("64748B")
+                        .fonts(RunFonts::new().ascii(&look.font).hi_ansi(&look.font))
+                        .add_text(&document.title),
+                )
+                .add_run(
+                    Run::new()
+                        .size(18)
+                        .color("64748B")
+                        .fonts(RunFonts::new().ascii(&look.font).hi_ansi(&look.font))
+                        .add_text("  ·  Page "),
+                )
+                .add_run(
+                    Run::new()
+                        .size(18)
+                        .color("64748B")
+                        .fonts(RunFonts::new().ascii(&look.font).hi_ansi(&look.font))
+                        .add_field_char(FieldCharType::Begin, false)
+                        .add_instr_text(InstrText::PAGE(InstrPAGE {}))
+                        .add_field_char(FieldCharType::Separate, false)
+                        .add_field_char(FieldCharType::End, false),
+                ),
+        ),
+    );
+    for (idx, block) in document.blocks.iter().enumerate() {
         if block.kind == "table" {
             let columns = block
                 .rows
@@ -613,37 +785,237 @@ pub fn word(document: &Document, out: &Path) -> Result<(), String> {
                 .max()
                 .unwrap_or(1)
                 .max(1);
+            let weights = column_weights(&block.rows, columns);
+            let total_w: usize = weights.iter().sum::<usize>().max(1);
+            let col_widths: Vec<usize> = weights
+                .iter()
+                .map(|&w| ((w * 9500) / total_w).max(800))
+                .collect();
+            let num_cols = numeric_columns(&block.rows, columns);
             let rows = block
                 .rows
                 .iter()
                 .enumerate()
                 .map(|(i, cells)| {
-                    TableRow::new(
-                        cells
-                            .iter()
-                            .map(|runs| {
-                                let mut runs = runs.clone();
-                                if i == 0 {
-                                    for r in &mut runs {
-                                        r.bold = true;
-                                    }
+                    let is_header = i == 0;
+                    let is_total = !is_header
+                        && cells
+                            .first()
+                            .is_some_and(|c| crate::charts::is_total_label(&cell_plain(c)));
+                    let row_cells: Vec<TableCell> = (0..columns)
+                        .map(|col| {
+                            let mut runs = cells.get(col).cloned().unwrap_or_default();
+                            if is_header || is_total {
+                                for r in &mut runs {
+                                    r.bold = true;
                                 }
-                                TableCell::new()
-                                    .width(9500 / columns, WidthType::Dxa)
-                                    .add_paragraph(paragraph(&runs, look.half_points() - 2, look))
-                            })
-                            .collect(),
-                    )
+                            }
+                            let mut p =
+                                paragraph(&runs, look.half_points().saturating_sub(2), look)
+                                    .indent(Some(80), None, Some(80), None)
+                                    .line_spacing(LineSpacing::new().line(240).after(40));
+                            if num_cols.get(col).copied().unwrap_or(false) {
+                                p = p.align(AlignmentType::Right);
+                            }
+                            let mut cell = TableCell::new()
+                                .width(col_widths[col], WidthType::Dxa)
+                                .vertical_align(VAlignType::Center)
+                                .add_paragraph(p);
+                            if is_header {
+                                cell = cell
+                                    .shading(
+                                        Shading::new()
+                                            .shd_type(ShdType::Clear)
+                                            .fill("F1F5F9")
+                                            .color("auto"),
+                                    )
+                                    .set_borders(
+                                        TableCellBorders::new()
+                                            .set(
+                                                TableCellBorder::new(TableCellBorderPosition::Top)
+                                                    .border_type(BorderType::Single)
+                                                    .size(6)
+                                                    .color("CBD5E1"),
+                                            )
+                                            .set(
+                                                TableCellBorder::new(
+                                                    TableCellBorderPosition::Bottom,
+                                                )
+                                                .border_type(BorderType::Single)
+                                                .size(10)
+                                                .color("94A3B8"),
+                                            )
+                                            .set(
+                                                TableCellBorder::new(TableCellBorderPosition::Left)
+                                                    .border_type(BorderType::None),
+                                            )
+                                            .set(
+                                                TableCellBorder::new(
+                                                    TableCellBorderPosition::Right,
+                                                )
+                                                .border_type(BorderType::None),
+                                            ),
+                                    );
+                            } else if is_total {
+                                cell = cell
+                                    .shading(
+                                        Shading::new()
+                                            .shd_type(ShdType::Clear)
+                                            .fill("F1F5F9")
+                                            .color("auto"),
+                                    )
+                                    .set_borders(
+                                        TableCellBorders::new()
+                                            .set(
+                                                TableCellBorder::new(TableCellBorderPosition::Top)
+                                                    .border_type(BorderType::Single)
+                                                    .size(8)
+                                                    .color("94A3B8"),
+                                            )
+                                            .set(
+                                                TableCellBorder::new(
+                                                    TableCellBorderPosition::Bottom,
+                                                )
+                                                .border_type(BorderType::Double)
+                                                .size(6)
+                                                .color("64748B"),
+                                            )
+                                            .set(
+                                                TableCellBorder::new(TableCellBorderPosition::Left)
+                                                    .border_type(BorderType::None),
+                                            )
+                                            .set(
+                                                TableCellBorder::new(
+                                                    TableCellBorderPosition::Right,
+                                                )
+                                                .border_type(BorderType::None),
+                                            ),
+                                    );
+                            } else {
+                                if i % 2 == 0 {
+                                    cell = cell.shading(
+                                        Shading::new()
+                                            .shd_type(ShdType::Clear)
+                                            .fill("F8FAFC")
+                                            .color("auto"),
+                                    );
+                                }
+                                cell = cell.set_borders(
+                                    TableCellBorders::new()
+                                        .set(
+                                            TableCellBorder::new(TableCellBorderPosition::Bottom)
+                                                .border_type(BorderType::Single)
+                                                .size(4)
+                                                .color("E2E8F0"),
+                                        )
+                                        .set(
+                                            TableCellBorder::new(TableCellBorderPosition::Top)
+                                                .border_type(BorderType::None),
+                                        )
+                                        .set(
+                                            TableCellBorder::new(TableCellBorderPosition::Left)
+                                                .border_type(BorderType::None),
+                                        )
+                                        .set(
+                                            TableCellBorder::new(TableCellBorderPosition::Right)
+                                                .border_type(BorderType::None),
+                                        ),
+                                );
+                            }
+                            cell
+                        })
+                        .collect();
+                    TableRow::new(row_cells).cant_split()
                 })
                 .collect();
+            let table_w: usize = col_widths.iter().sum();
             doc = doc.add_table(
                 Table::new(rows)
-                    .width(9500, WidthType::Dxa)
-                    .set_grid(vec![9500 / columns; columns])
-                    .margins(TableCellMargins::new().margin(90, 100, 90, 100)),
+                    .width(table_w, WidthType::Dxa)
+                    .layout(TableLayoutType::Fixed)
+                    .set_grid(col_widths)
+                    .clear_all_border()
+                    .margins(TableCellMargins::new().margin(100, 120, 100, 120)),
             );
+            doc = doc.add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().after(80)));
+        } else if block.kind == "quote" {
+            // Editorial callout box: soft fill with a crisp left accent bar.
+            let cell = TableCell::new()
+                .width(9500, WidthType::Dxa)
+                .shading(
+                    Shading::new()
+                        .shd_type(ShdType::Clear)
+                        .fill("F8FAFC")
+                        .color("auto"),
+                )
+                .set_borders(
+                    TableCellBorders::new()
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Left)
+                                .border_type(BorderType::Single)
+                                .size(20)
+                                .color(&look.accent),
+                        )
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Top)
+                                .border_type(BorderType::None),
+                        )
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Right)
+                                .border_type(BorderType::None),
+                        )
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Bottom)
+                                .border_type(BorderType::None),
+                        ),
+                )
+                .add_paragraph(
+                    paragraph(&block.runs, look.half_points(), look)
+                        .line_spacing(LineSpacing::new().line(280).after(40)),
+                );
+            doc = doc.add_table(
+                Table::new(vec![TableRow::new(vec![cell])])
+                    .width(9500, WidthType::Dxa)
+                    .set_grid(vec![9500])
+                    .clear_all_border()
+                    .margins(TableCellMargins::new().margin(120, 180, 120, 200)),
+            );
+            doc = doc.add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().after(80)));
         } else if block.kind == "rule" {
-            doc = doc.add_paragraph(literal("────────", 20, look).color(&look.accent));
+            // Thin bottom-bordered hairline divider rather than literal Unicode dashes.
+            let rule_cell = TableCell::new()
+                .width(9500, WidthType::Dxa)
+                .set_borders(
+                    TableCellBorders::new()
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Bottom)
+                                .border_type(BorderType::Single)
+                                .size(6)
+                                .color("CBD5E1"),
+                        )
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Top)
+                                .border_type(BorderType::None),
+                        )
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Left)
+                                .border_type(BorderType::None),
+                        )
+                        .set(
+                            TableCellBorder::new(TableCellBorderPosition::Right)
+                                .border_type(BorderType::None),
+                        ),
+                )
+                .add_paragraph(Paragraph::new().line_spacing(LineSpacing::new().after(40)));
+            doc = doc.add_table(
+                Table::new(vec![TableRow::new(vec![rule_cell])])
+                    .width(9500, WidthType::Dxa)
+                    .set_grid(vec![9500])
+                    .clear_all_border()
+                    .margins(TableCellMargins::new().margin(20, 0, 20, 0)),
+            );
+        } else if block.kind == "chart" {
+            // Rendered as an embedded PNG chart below.
         } else {
             let mut p = paragraph(
                 &block.runs,
@@ -671,9 +1043,23 @@ pub fn word(document: &Document, out: &Path) -> Result<(), String> {
                 p = p
                     .style(&format!("Heading{}", block.level))
                     .keep_next(true)
-                    .line_spacing(LineSpacing::new().before(220).after(120));
+                    .line_spacing(LineSpacing::new().before(240).after(120));
             }
             doc = doc.add_paragraph(p);
+        }
+
+        if let Some((_, spec)) = doc_charts.iter().find(|(bi, _)| *bi == idx) {
+            if let Ok((png, [px_w, px_h])) = crate::charts::render_png(spec, &look.accent) {
+                let w_emu: u32 = 5_760_000; // 6.3 inches
+                let h_emu = (w_emu as f64 * px_h as f64 / px_w.max(1) as f64).round() as u32;
+                let pic = Pic::new_with_dimensions(png, px_w, px_h).size(w_emu, h_emu);
+                doc = doc.add_paragraph(
+                    Paragraph::new()
+                        .align(AlignmentType::Center)
+                        .line_spacing(LineSpacing::new().before(80).after(160))
+                        .add_run(Run::new().add_image(pic)),
+                );
+            }
         }
     }
     let mut bytes = std::io::Cursor::new(Vec::new());
@@ -694,12 +1080,17 @@ fn bounded_runtime(timeout: std::time::Duration) -> Result<rquickjs::Runtime, St
 }
 
 pub fn deck(document: &Document, out: &Path) -> Result<(), String> {
+    let spec = crate::deck::DeckSpec::from_document(document);
+    deck_from_spec(&spec, out)
+}
+
+pub fn deck_from_spec(spec: &crate::deck::DeckSpec, out: &Path) -> Result<(), String> {
     use base64::Engine;
     use rquickjs::Context;
     let runtime = bounded_runtime(std::time::Duration::from_secs(30))?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let context = Context::full(&runtime).map_err(|_| "Cannot create PowerPoint context")?;
-    let data = serde_json::to_string(document).map_err(|_| "Cannot prepare PowerPoint content")?;
+    let data = serde_json::to_string(spec).map_err(|_| "Cannot prepare PowerPoint content")?;
     let result: Result<String, String> = context.with(|ctx| {
         let fail = |_| "PowerPoint rendering failed or exceeded its resource limit".to_string();
         ctx.eval::<(), _>(RUNTIME_SETUP).map_err(fail)?;
@@ -707,10 +1098,13 @@ pub fn deck(document: &Document, out: &Path) -> Result<(), String> {
         ctx.eval::<(), _>(include_str!("../export-js/render.js")).map_err(fail)?;
         // Set a data property, never interpolate model text into executable source.
         ctx.globals().set("inputJson", data).map_err(fail)?;
-        ctx.eval::<(), _>("renderDeck(JSON.parse(inputJson)).then(x=>globalThis.outputBase64=x,()=>globalThis.renderFailed=true);").map_err(fail)?;
+        ctx.eval::<(), _>("renderDeck(JSON.parse(inputJson)).then(x=>globalThis.outputBase64=x,e=>{globalThis.renderErr=String(e);globalThis.renderFailed=true;});").map_err(fail)?;
         for _ in 0..200_000 {
             if std::time::Instant::now() > deadline { return Err("PowerPoint rendering exceeded 30 seconds".into()); }
-            if ctx.globals().get::<_, Option<bool>>("renderFailed").map_err(fail)?.unwrap_or(false) { return Err("PowerPoint layout or generation failed".into()); }
+            if ctx.globals().get::<_, Option<bool>>("renderFailed").map_err(fail)?.unwrap_or(false) {
+                let why = ctx.globals().get::<_, Option<String>>("renderErr").ok().flatten().unwrap_or_default();
+                return Err(if why.is_empty() { "PowerPoint layout or generation failed".into() } else { format!("PowerPoint layout failed: {why}") });
+            }
             if let Some(value) = ctx.globals().get::<_, Option<String>>("outputBase64").map_err(fail)? { return Ok(value); }
             if !ctx.execute_pending_job() { break; }
         }
@@ -889,5 +1283,76 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&notes.stdout).contains("Private speaker cue"));
+    }
+
+    #[test]
+    fn upgraded_exports_produce_styled_word_with_charts_and_multi_row_pptx_with_native_charts() {
+        let md = "Launch on December 15 after shipping a key-free sample.\n\n> Focus week 1 on deliverable quality before cold outreach.\n\n## Budget\n\n| Line item and description | Cost |\n|---|---:|\n| User interview thank-you gift cards | $90 |\n| OpenRouter testing credits | $20 |\n| Domain registration | $12 |\n| **Total** | **$122** |\n";
+        let d = parse("Launch Plan", "Q1 Execution", md).unwrap();
+        let p = dir("upgraded");
+        let docx_path = p.join("plan.docx");
+        let pptx_path = p.join("plan.pptx");
+        word(&d, &docx_path).unwrap();
+        deck(&d, &pptx_path).unwrap();
+
+        let unzip = |file: &Path, part: &str| {
+            String::from_utf8_lossy(
+                &std::process::Command::new("/usr/bin/unzip")
+                    .args(["-p"])
+                    .arg(file)
+                    .arg(part)
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .into_owned()
+        };
+        let list_zip = |file: &Path| {
+            String::from_utf8_lossy(
+                &std::process::Command::new("/usr/bin/unzip")
+                    .args(["-Z1"])
+                    .arg(file)
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .into_owned()
+        };
+
+        // Word checks: header shading, proportional grid, footer, embedded chart PNG, no literal dashes.
+        let word_xml = unzip(&docx_path, "word/document.xml");
+        let word_files = list_zip(&docx_path);
+        assert!(word_xml.contains("F1F5F9"), "header/total shading present");
+        assert!(word_xml.contains("F8FAFC"), "callout/zebra shading present");
+        assert!(
+            !word_xml.contains("────────"),
+            "no literal Unicode dash rules"
+        );
+        assert!(
+            word_files.contains("word/media/"),
+            "embedded chart PNG must exist in word/media/: {word_files}"
+        );
+
+        // PowerPoint checks: crisp white canvas (no v2 cream), single multi-row table, native chart XML.
+        let pptx_files = list_zip(&pptx_path);
+        let slide3 = unzip(&pptx_path, "ppt/slides/slide3.xml");
+        assert!(
+            !slide3.contains("F7F3EC"),
+            "v2 cream background must be gone"
+        );
+        assert_eq!(
+            slide3.matches("<a:tbl>").count(),
+            1,
+            "all table rows must be inside ONE editable PowerPoint table"
+        );
+        assert!(
+            slide3.matches("<a:tr ").count() >= 5,
+            "header + 4 body rows in the single table"
+        );
+        assert!(slide3.contains("firstRow=\"1\""));
+        assert!(
+            pptx_files.contains("ppt/charts/chart1.xml"),
+            "companion native PowerPoint chart must exist: {pptx_files}"
+        );
     }
 }

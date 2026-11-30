@@ -39,3 +39,36 @@ export function replaceModel<S extends Step>(plan: Shape<S>, onSide: (role: stri
     return own ? { ...st, uses: { route: own.route, model: to, effort: own.effort } } : st;
   });
 }
+
+/** The provider and model one side of the crew mostly runs on, with that role's effort: what its row in Your crew
+ *  shows. Null when the side has no step. */
+export function sideChoice<S extends Step>(plan: Shape<S>, onSide: (role: string) => boolean): [string, string, string] | null {
+  const model = sideModels(plan, onSide)[0];
+  const step = plan.stages.find((st) => onSide(st.owner_role) && modelOf(plan.team, st)?.model === model && changeable(st)) ?? plan.stages.find((st) => onSide(st.owner_role) && modelOf(plan.team, st)?.model === model);
+  const m = step && modelOf(plan.team, step);
+  return m ? [m.route, m.model, m.effort] : null;
+}
+
+/** The plan with one side moved from one provider and model to another: every role on that side that is on it, and
+ *  every step with its own model that is on it. Efforts are kept. The web step keeps its search model, and roles
+ *  and steps on any other model are returned as they were. */
+export function moveSide<S extends Step>(plan: Shape<S>, onSide: (role: string) => boolean, from: { route: string; model: string }, to: { route: string; model: string }): { stages: S[]; team: Team } {
+  const same = (x: { route: string; model: string }) => x.route === from.route && x.model === from.model;
+  const webOnly = (role: string) => { const own = plan.stages.filter((st) => st.owner_role === role); return own.length > 0 && own.every((st) => !changeable(st)); };
+  return {
+    // A role whose only work is the web step keeps its model, because that step needs a provider that can search.
+    team: plan.team.map((t) => (onSide(t.role) && same(t) && !webOnly(t.role) ? { ...t, route: to.route, model: to.model } : t)),
+    stages: plan.stages.map((st) => (changeable(st) && onSide(st.owner_role) && st.uses && same(st.uses) ? { ...st, uses: { ...st.uses, route: to.route, model: to.model } } : st)),
+  };
+}
+
+/** The plan with one side's effort changed: every role on that side on this provider and model, and every step with
+ *  its own model there. The web step and roles and steps on any other model keep theirs. */
+export function setSideEffort<S extends Step>(plan: Shape<S>, onSide: (role: string) => boolean, on: { route: string; model: string }, effort: string): { stages: S[]; team: Team } {
+  const same = (x: { route: string; model: string }) => x.route === on.route && x.model === on.model;
+  const webOnly = (role: string) => { const own = plan.stages.filter((st) => st.owner_role === role); return own.length > 0 && own.every((st) => !changeable(st)); };
+  return {
+    team: plan.team.map((t) => (onSide(t.role) && same(t) && !webOnly(t.role) ? { ...t, effort } : t)),
+    stages: plan.stages.map((st) => (changeable(st) && onSide(st.owner_role) && st.uses && same(st.uses) ? { ...st, uses: { ...st.uses, effort } } : st)),
+  };
+}

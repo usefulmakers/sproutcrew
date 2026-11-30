@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Added, api, Recommended, Source, UseCase } from "./api";
-import { AddedNote, AddMaterial, MaterialMode, SourceList } from "./Files";
-import { Choice, DEFAULT_CHECKING, DEFAULT_WRITING, KEYS_CHANGED, ProviderPick, useProviders } from "./Pick";
+import { AddMaterial, MaterialMode, SourceList } from "./Files";
+import { Choice, CrewRows, DEFAULT_CHECKING, DEFAULT_WRITING, KEYS_CHANGED, useCrewData, useProviders } from "./CrewPicker";
+import { connectFirst, optionFor, Role, startingCrew } from "./crew";
 import { POLISH_HELP, WEB_HELP } from "./Extras";
 import { suggestName, uniqueName } from "./projects";
 import { CONNECTED_MS, findKeyShape, isKeyInBrief, keyInBriefText, withoutKey } from "./keyshape";
 import type { NextDraft } from "./handoff";
 import { addedLine, PathInfo, pathLabel, sizeLabel, tooBig } from "./addedFiles";
-import { Chip, Dialog, Panel, text } from "./ui";
+import { Chip, Dialog, text } from "./ui";
 
-/** The outcomes whose plan ends with a step that writes the finished text, so a polishing step can follow it. */
-const POLISHABLE = ["writing", "proposal", "research_brief"];
+/** Primary knowledge-work deliverables shown first; specialized workflows sit in a quiet secondary row. */
+const PRIMARY_OUTCOMES = ["strategy_plan", "case_study", "proposal", "research_brief", "writing"];
+/** Outcomes whose plan ends with a step that writes the finished text, so a polishing step can follow it. */
+const POLISHABLE = ["writing", "proposal", "research_brief", "strategy_plan"];
 /** Outcomes that can end with a clickable prototype, once running code is allowed in Settings. */
 const PROTOTYPABLE = ["brainstorm", "quick_brainstorm", "proposal"];
 
@@ -24,6 +27,7 @@ const EXAMPLES: Record<string, string> = {
   research_brief: "What do these reports say about the cost of manual claims intake, and where do they disagree?",
   app_development: "Build a small command-line habit tracker that stores its data in a local file and shows a weekly streak.",
   social_publishing: "Announce that the claims dashboard is live. Three posts, plain tone, one with the headline result.",
+  strategy_plan: "Plan the launch of our Mac app with a $200 budget. Who is it for, which channels, what week by week, and what should we measure to know it is working?",
   brainstorm: "Should we add a shared family calendar to our meal-planning app? Use the files for what customers have told us.",
   quick_brainstorm: "Should we offer a yearly plan at a discount? Use the files for what customers pay today.",
   custom: "Describe the work in your own words. The crew will propose the steps and the team.",
@@ -35,19 +39,28 @@ const OUTCOMES: Record<string, string> = {
   research_brief: "Find the key points in your sources, with claims checked against the evidence.",
   app_development: "Build a small app with code, reviews, tests, and setup instructions.",
   social_publishing: "Prepare post drafts for you to review before sharing.",
+  strategy_plan: "A plan to act on: the recommendation, a decision for each question, dates, a budget that adds up, and measures.",
   brainstorm: "Compare ideas and assumptions, challenge options, and write a decision memo.",
   quick_brainstorm: "A short decision memo: options from your files, challenged by a second AI. Four steps.",
 };
 
 /** Use cases that usually need facts from outside the person's files. */
-const WEB_BY_DEFAULT: string[] = [];
+const WEB_BY_DEFAULT: string[] = ["strategy_plan"];
+
+/** The New project form as `save_draft` keeps it. It never holds a key. */
+type Draft = { name: string; outcome: string; brief: string; writer?: Choice; reviewer?: Choice; pending?: { role: string; route: string }; other?: { rules?: string; web?: boolean | null; polish?: boolean; proto?: boolean; named?: boolean } };
 
 export type RestartDraft = { from: string; name: string; brief: string; sources: Source[] };
+
+/** What New project could not add, read once by the project when it opens. */
+export const CREATED_KEY = "sproutcrew:created";
+export type Created = { project: string; skipped: { name: string; reason: string }[]; note: string };
 
 export default function NewProject({ onOpen, onBack, restart, next, nextName, taken = [] }: { onOpen: (name: string) => void; onBack: () => void; restart?: RestartDraft; next?: NextDraft; nextName?: string; taken?: string[] }) {
   const providers = useProviders();
   const [cases, setCases] = useState<UseCase[]>([]);
-  const [kind, setKind] = useState(next?.kind ?? "writing");
+  const [kind, setKind] = useState(next?.kind ?? "strategy_plan");
+  const [showMoreOutcomes, setShowMoreOutcomes] = useState(!!next?.kind && !PRIMARY_OUTCOMES.includes(next.kind));
   const [name, setName] = useState(restart?.name ?? nextName ?? "");
   const [brief, setBrief] = useState(restart?.brief ?? next?.brief ?? "");
   const [rules, setRules] = useState("");
@@ -72,7 +85,6 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
   const [moveErr, setMoveErr] = useState("");
   const createErrRef = useRef<HTMLParagraphElement>(null);
   const keyHitRef = useRef<HTMLDivElement>(null);
-  const [done, setDone] = useState<Added | null>(null);
   const [recs, setRecs] = useState<Recommended[]>([]);
   const [skills, setSkills] = useState<string[]>([]);
   const [web, setWeb] = useState<boolean | null>(null);
@@ -81,7 +93,16 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
   const [codeOk, setCodeOk] = useState(false);
   useEffect(() => { api.call<boolean>("running_code_allowed").then(setCodeOk).catch(() => setCodeOk(false)); }, []);
   // Which option's small dialog is open (DESIGN_SPEC.md §10.1, New project).
-  const [opt, setOpt] = useState<"" | "files" | "rules" | "crew" | "web" | "models">("");
+  const [opt, setOpt] = useState<"" | "files" | "rules" | "crew" | "web">("");
+  // The crew rows and their picker (DESIGN_SPEC.md §10.2).
+  const { data: crewData } = useCrewData();
+  // The role whose picker is open on a model that is not connected yet. Kept with the draft, so it opens again.
+  const [waiting, setWaiting] = useState<Role | null>(null);
+  const [reopen, setReopen] = useState<Role | null>(null);
+  // The form as it stands is kept on this Mac, unless it was started from another project.
+  const drafting = !restart && !next && !nextName;
+  const [draftLoaded, setDraftLoaded] = useState(!drafting);
+  const [draftKept, setDraftKept] = useState(false);
   const [named, setNamed] = useState(!!(restart?.name ?? nextName));
   const [mode, setMode] = useState<MaterialMode>("files");
   // On the outcome step, focus goes back to the card already chosen, so going back never loses the place.
@@ -105,17 +126,40 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
     return () => clearTimeout(t);
   }, [connected]);
 
-  useEffect(() => {
-    if (!providers.length || providers.some(([id]) => id === author[0])) return;
-    const route = providers[0][0];
-    setAuthor([route, route === "R3" ? "claude-sonnet-5-5" : route === "R5" ? "gpt-6-luna" : DEFAULT_WRITING, "medium"]);
-  }, [providers.map(([id]) => id).join(",")]);
   useEffect(() => { api.call<UseCase[]>("use_cases").then(setCases).catch((e) => setErr(text(e))); }, []);
+  // The roles keep the models the person chose, connected or not: the rows say which need a connection. Until the
+  // person picks a checker, it is the default one, which a different company makes.
+  useEffect(() => { setAuto(["R12", DEFAULT_CHECKING, "medium"]); }, []);
+
   useEffect(() => {
-    const other = providers.find(([id]) => id !== author[0]);
-    // With OpenRouter alone, checking still uses a different maker's model from writing.
-    setAuto(other ? [other[0], other[0] === "R3" ? "claude-sonnet-5-5" : other[0] === "R5" ? "gpt-6-luna" : DEFAULT_CHECKING, "high"] : [author[0], author[0] === "R12" ? DEFAULT_CHECKING : author[1], "high"]);
-  }, [author.join(","), providers.map(([id]) => id).join(",")]);
+    if (!drafting) return;
+    api.call<Draft | null>("load_draft").then((d) => {
+      if (d) {
+        if (d.outcome) setKind(d.outcome);
+        if (d.brief) setBrief(d.brief);
+        if (d.name) { setName(d.name); setNamed(!!d.other?.named); }
+        if (d.writer) setAuthor(d.writer);
+        if (d.reviewer) setReviewer(d.reviewer);
+        if (d.writer || d.reviewer) crewChosen.current = true;
+        if (typeof d.other?.rules === "string") setRules(d.other.rules);
+        if (typeof d.other?.web === "boolean") setWeb(d.other.web);
+        setPolish(!!d.other?.polish);
+        setProto(!!d.other?.proto);
+        if (d.pending) setReopen(d.pending.role === "writer" ? "writes" : "checks");
+        setDraftKept(true);
+      }
+    }).catch(() => undefined).finally(() => setDraftLoaded(true));
+  }, []);
+  // With the default pair not connected but other models ready (a Claude or ChatGPT plan and no key, say), the crew
+  // starts on those, so the form can be used at once (entry 155). A crew the person or the draft chose is left alone.
+  const crewChosen = useRef(false);
+  useEffect(() => {
+    if (!crewData || !draftLoaded || crewChosen.current || reviewer || !auto) return;
+    const s = startingCrew(crewData.options, [author[0], author[1]], [auto[0], auto[1]]);
+    if (!s) return;
+    setAuthor([s.writes[0], s.writes[1], author[2]]);
+    setAuto([s.checks[0], s.checks[1], auto[2]]);
+  }, [crewData, draftLoaded, author.join("|"), auto?.join("|"), reviewer]);
 
   const chosen = cases.find((c) => c.id === kind);
   // What suits this crew, ticked as recommended, for the person to change before the project exists.
@@ -125,9 +169,26 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
     api.call<Recommended[]>("recommended_skills", { roles: crew.split(",") }).then((r) => { setRecs(r); setSkills(r.filter((x) => x.on).map((x) => x.skill)); }).catch(() => setRecs([]));
   }, [crew]);
   const webOn = web ?? WEB_BY_DEFAULT.includes(kind);
-  const canSearch = providers.some(([id]) => id === "R12" || id === "R3" || id === "R5");
+  const canSearch = providers.some(([id]) => id === "R12" || id === "R3" || id === "R5" || id === "R2");
   const wantsFiles = chosen?.wants_files ?? true;
+  const [address, setAddress] = useState("");
   const rev: Choice | null = reviewer ?? auto;
+  // Saved a moment after the last change. A draft with something shaped like a key in it is refused by the core
+  // and simply not kept; the form says so by not showing the note.
+  useEffect(() => {
+    if (!drafting || !draftLoaded) return;
+    if (!brief.trim() && !named) return;
+    const t = setTimeout(() => {
+      const pending = waiting ? { role: waiting === "writes" ? "writer" : "reviewer", route: (waiting === "writes" ? author : rev ?? author)[0] } : null;
+      api.call("save_draft", { draft: { name, outcome: kind, brief, writer: author, ...(reviewer ? { reviewer } : {}), ...(pending ? { pending } : {}), other: { rules, web, polish, proto, named } } })
+        .then(() => setDraftKept(true)).catch(() => setDraftKept(false));
+    }, 600);
+    return () => clearTimeout(t);
+  }, [drafting, draftLoaded, name, kind, brief, author.join("|"), reviewer?.join("|"), waiting, rules, web, polish, proto, named]);
+  const startBlank = () => {
+    void api.call("clear_draft").catch(() => undefined);
+    setBrief(""); setNamed(false); setName(""); setRules(""); setKind("strategy_plan"); setShowMoreOutcomes(false); setReviewer(null); setAuthor(["R12", DEFAULT_WRITING, "medium"]); setAuto(["R12", DEFAULT_CHECKING, "medium"]); crewChosen.current = false; setWeb(null); setPolish(false); setProto(false); setWaiting(null); setDraftKept(false);
+  };
   const keyFound = keyHit ? (findKeyShape(brief) ?? findKeyShape(name, true)) : null;
   const nameOk = /^[A-Za-z0-9_-]{1,64}$/.test(name);
   const addPaths = (p: string[]) => {
@@ -193,7 +254,7 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
       } catch (e) {
         planNote = `the plan was not set: ${text(e)}. Choose a plan in Your crew`;
       }
-      if (!planNote && webOn) {
+      if (!planNote && webOn && canSearch) {
         try { await api.call("set_web_research", { on: true }); } catch (e) { planNote = `web research was left out: ${text(e)}`; }
       }
       if (!planNote && polish && POLISHABLE.includes(kind)) {
@@ -207,9 +268,12 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
       }
     }
     setBusy(false);
-    if (all.skipped.length === 0 && !planNote) return onOpen(name);
-    setDone(all);
-    setErr(planNote ? `The project was created, but ${planNote}.` : "");
+    if (drafting) void api.call("clear_draft").catch(() => undefined);
+    // The project opens at once; what could not be added is shown there, once (docs/issues.md 158).
+    if (all.skipped.length > 0 || planNote) {
+      try { sessionStorage.setItem(CREATED_KEY, JSON.stringify({ project: name, skipped: all.skipped, note: planNote ? `The project was created, but ${planNote}.` : "" })); } catch { /* no storage */ }
+    }
+    return onOpen(name);
   };
 
   // Saves the key found in the brief (or the name) and takes it out of the field. The text goes only to save_key.
@@ -241,61 +305,103 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
     setKeyHit("");
   };
 
-  if (done) {
-    return (
-      <div className="home wizard">
-        <h1>Project created</h1>
-        <Panel title={name}>
-          <AddedNote r={done} />
-          {err && <p className="field-error" role="alert">{err}</p>}
-          <div className="actions"><button className="primary big" onClick={() => onOpen(name)}>Open the project</button></div>
-        </Panel>
-      </div>
-    );
-  }
-
   const custom = kind === "custom";
   const detailsOk = nameOk && !!brief.trim();
-  const outcomes = [...cases, { id: "custom", name: "Something else", promise: "Tell us the outcome. Your crew will suggest a plan.", steps: [], wants_files: true, team: [], owners: [] }];
-  const fileCount = staged.length + inherited.length;
-  const ready = detailsOk && providers.length > 0 && !!kind;
+  const outcomes = [...cases, { id: "custom", name: "Something else", promise: "Describe the work and your crew proposes the steps.", steps: [], wants_files: true, team: [], owners: [] }];
+  const primaryOutcomes = PRIMARY_OUTCOMES.map((id) => outcomes.find((c) => c.id === id)).filter((c): c is (typeof outcomes)[number] => !!c);
+  const secondaryOutcomes = outcomes.filter((c) => !PRIMARY_OUTCOMES.includes(c.id));
+  const moreOpen = showMoreOutcomes || secondaryOutcomes.some((c) => c.id === kind);
+  // A project that names its models needs both connected. One that asks for a plan later needs any service.
+  const crewWhy = custom || !crewData || !rev ? "" : connectFirst(optionFor(crewData.options, author[0], author[1]), optionFor(crewData.options, rev[0], rev[1]));
+  const ready = detailsOk && providers.length > 0 && !!kind && !crewWhy;
   // What is missing, in words, or the promise that nothing runs yet.
-  const footLine = providers.length === 0 ? "Connect an AI service to continue." : !brief.trim() ? "Say what you want made to continue." : !nameOk ? "The project name needs fixing to continue." : "Nothing runs until you approve the plan.";
+  const footLine = providers.length === 0 ? "Connect an AI service to continue." : !brief.trim() ? "Say what you want made to continue." : !nameOk ? "The project name needs fixing to continue." : crewWhy ? crewWhy : "Nothing runs until you approve the plan.";
+  const extrasSummary = [
+    skills.length ? `${skills.length} ${skills.length === 1 ? "skill" : "skills"}` : "",
+    polish && POLISHABLE.includes(kind) ? "polish" : "",
+    proto && codeOk && PROTOTYPABLE.includes(kind) ? "prototype" : "",
+  ].filter(Boolean).join(", ") || "default";
   const options: { id: Exclude<typeof opt, "">; name: string; value: string }[] = [
-    { id: "files", name: "Files", value: fileCount ? `${fileCount} ${fileCount === 1 ? "file" : "files"}` : "none" },
     { id: "rules", name: "Rules", value: rules.trim() ? "set" : "none" },
     ...(custom ? [] : [
-      { id: "crew" as const, name: "Crew", value: `${chosen?.team.length ?? 0} roles${skills.length ? `, ${skills.length} ${skills.length === 1 ? "skill" : "skills"}` : ""}` },
+      { id: "crew" as const, name: "Steps & extras", value: extrasSummary },
       { id: "web" as const, name: "Web research", value: !canSearch ? "needs a key" : webOn ? "on" : "off" },
-      { id: "models" as const, name: "Models", value: author[1].split("/").pop() ?? author[1] },
     ]),
   ];
   const closeOpt = () => setOpt("");
+  // Addresses typed into the brief that are not yet sources: the crew would not read them (161).
+  const briefLinks = [...new Set(brief.match(/https?:\/\/[^\s<>"')\]]+/g) ?? [])].map((u) => u.replace(/[.,;:]+$/, "")).filter((u) => !staged.some((x) => x.kind === "url" && x.value === u));
+  const addAddress = () => {
+    let u = address.trim();
+    if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+    addUrls([u]);
+    setAddress("");
+  };
   const Done = () => <div className="dlg-foot"><span className="sp" /><button className="primary" data-autofocus onClick={closeOpt}>Done</button></div>;
+  const renderOutcome = (c: (typeof outcomes)[number]) => (
+    <label key={c.id} className={`outcome${c.id === kind ? " on" : ""}`}>
+      <input type="radio" name="outcome" value={c.id} checked={c.id === kind} disabled={busy} onChange={() => setKind(c.id)} />
+      <span className="outcome-name">{c.id === "proposal" ? "Proposal or PRD" : c.id === "strategy_plan" ? "Launch or strategy plan" : c.name}</span>
+      <span className="outcome-promise">{OUTCOMES[c.id] ?? c.promise}</span>
+    </label>
+  );
 
   return (
     <div className="composer-page" onKeyDown={(e) => { if (e.metaKey && e.key === "Enter" && ready && !busy) { e.preventDefault(); void create(); } }}>
       <div className="composer-body">
       <button className="link" disabled={busy} onClick={onBack}>{restart ? "Back to the original project" : next ? `Back to ${next.from}` : "All projects"}</button>
+      {drafting && draftKept && <p className="muted small draft-kept" role="status">Draft kept on this Mac. <button className="link" disabled={busy} onClick={startBlank}>Start blank</button></p>}
       {next && <p className="note">Continuing from <strong>{next.from}</strong>. {next.stages.length} {next.stages.length === 1 ? "result is" : "results are"} ready to use as sources, and the two projects will be linked.</p>}
       {restart && <p className="note">Starting over from <strong>{restart.from}</strong>. Your brief and {inherited.length} {inherited.length === 1 ? "source are" : "sources are"} ready to reuse. The original project stays unchanged.</p>}
-      {(providers.length === 0 || connected) && <section className="composer-connect" aria-label="Connect an AI service"><ConnectKey connected={connected} onConnected={() => setConnected(true)} /></section>}
-      <label className="composer-field">It should make
-        <select value={kind} onChange={(e) => setKind(e.target.value)}>
-          {outcomes.map((c) => <option key={c.id} value={c.id}>{c.id === "proposal" ? "Proposal or product brief" : c.name}</option>)}
-        </select>
-      </label>
-      <p className="muted composer-promise">{OUTCOMES[kind] ?? chosen?.promise ?? ""}</p>
       <label className="composer-field">The brief
-        <textarea className="composer-brief" rows={7} value={brief} onChange={(e) => { setBrief(e.target.value); setKeyHit(""); }} placeholder={EXAMPLES[kind]} autoFocus />
+        <textarea className="composer-brief" rows={6} value={brief} onChange={(e) => { setBrief(e.target.value); setKeyHit(""); }} placeholder={EXAMPLES[kind]} autoFocus />
       </label>
+      <fieldset className="composer-field outcome-field">
+        <legend>Deliverable</legend>
+        <div className="outcome-grid">
+          {primaryOutcomes.map(renderOutcome)}
+        </div>
+        {secondaryOutcomes.length > 0 && (
+          <div className="more-outcomes">
+            <button type="button" className="link" aria-expanded={moreOpen} onClick={() => setShowMoreOutcomes((v) => !v)}>
+              {moreOpen ? "Fewer deliverables" : `More deliverables (${secondaryOutcomes.map((c) => c.name).slice(0, 3).join(", ")}…)`}
+            </button>
+            {moreOpen && <div className="outcome-grid outcome-grid-more">{secondaryOutcomes.map(renderOutcome)}</div>}
+          </div>
+        )}
+      </fieldset>
       <label className="composer-field">Project name
-        <input className="mono composer-name" value={name} onChange={(e) => { setNamed(true); setKeyHit(""); setName(e.target.value.replace(/\s+/g, "-")); }} placeholder="claims-newsletter" />
+        <input className="mono composer-name" value={name} onChange={(e) => { setNamed(true); setKeyHit(""); setName(e.target.value.replace(/\s+/g, "-")); }} placeholder="launch-plan" />
       </label>
       {name && !nameOk && <p className="field-error" role="alert">Use letters, numbers, - and _ only, up to 64 characters.</p>}
+      <div className="composer-field reads" role="group" aria-labelledby="reads-title">
+        <span id="reads-title">What your crew should read</span>
+        <p className="muted reads-help">{wantsFiles ? "Web pages and files with the facts, dates, prices and names to use. You can add more later." : "Anything that would help, or nothing. You can add more later."}</p>
+        {briefLinks.length > 0 && (
+          <p className="notice reads-found" role="status">
+            <span>Your brief mentions {briefLinks.length === 1 ? <span className="mono">{briefLinks[0]}</span> : `${briefLinks.length} web addresses`}. The crew reads a page only when it is added here.</span>
+            <button disabled={busy} onClick={() => addUrls(briefLinks)}>{briefLinks.length === 1 ? "Read this page" : "Read these pages"}</button>
+          </p>
+        )}
+        <div className="path-row first reads-row">
+          <label>Web address
+            <input value={address} disabled={busy} onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && address.trim()) { e.preventDefault(); addAddress(); } }} placeholder="https://example.com/about" />
+          </label>
+          <button disabled={busy || !address.trim()} onClick={addAddress}>Add page</button>
+          <button className="ghost" disabled={busy} onClick={() => setOpt("files")}>Add files…</button>
+        </div>
+        {staged.length > 0 && <StagedList staged={staged} pathInfo={pathInfo} onLeave={(i) => setStaged(staged.filter((_, j) => j !== i))} />}
+      </div>
       <div className="composer-options" role="group" aria-label="Options">
         {options.map((o) => <button key={o.id} className="opt-btn" onClick={() => setOpt(o.id)}><span className="opt-name">{o.name}</span> <span className="opt-value">{o.value}</span></button>)}
       </div>
+      {(providers.length === 0 || connected) && <section className="composer-connect" aria-label="Connect an AI service"><ConnectKey connected={connected} onConnected={() => setConnected(true)} /></section>}
+      {!custom && crewData && rev && (
+        <div className="composer-field" role="group" aria-label="Your crew">Your crew
+          <CrewRows data={crewData} writes={author} checks={rev} disabled={busy} openOn={reopen} onOpened={(r) => { setReopen(null); setWaiting(r && crewData && optionFor(crewData.options, (r === "writes" ? author : rev)[0], (r === "writes" ? author : rev)[1]).state !== "ready" ? r : null); }}
+            onChange={(role, c) => { crewChosen.current = true; if (role === "writes") setAuthor(c); else setReviewer(c); }} />
+        </div>
+      )}
       {err && <p className="notice error" role="alert">{err}</p>}
       </div>
 
@@ -305,16 +411,7 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
         <AddMaterial onPaths={addPaths} onFiles={addFiles} onUrls={addUrls} onPick={addResults} current={name} disabled={busy} mode={mode} onMode={setMode} />
         {refused.length > 0 && <p className="notice warn" role="alert">{refused.map((r) => `${r}, so it was not added.`).join(" ")}</p>}
         <p className="added-count" role="status" aria-live="polite">{addedLine(staged.map((f) => ({ kind: f.kind, folder: f.kind === "path" && !!pathInfo[f.value]?.is_dir })))}</p>
-        {staged.length > 0 && (
-          <ul className="plain staged" aria-label="Files added">
-            {staged.map((f, i) => (
-              <li key={i}>
-                <span title={f.kind === "path" ? f.value : undefined}>{f.kind === "url" && <Chip tone="info">Web</Chip>}{f.kind === "results" && <Chip tone="info">Project</Chip>} {f.kind === "path" ? pathLabel(f.value, pathInfo[f.value]) : f.kind === "file" ? `${f.file.name} · ${sizeLabel(f.file.size)}` : shown(f)}</span>
-                <button className="ghost" onClick={() => setStaged(staged.filter((_, j) => j !== i))} aria-label={`Leave out ${shown(f)}`}>Leave out</button>
-              </li>
-            ))}
-          </ul>
-        )}
+        {staged.length > 0 && <StagedList staged={staged} pathInfo={pathInfo} onLeave={(i) => setStaged(staged.filter((_, j) => j !== i))} />}
         <Done />
       </Dialog>}
       {opt === "rules" && <Dialog title="Rules" onClose={closeOpt}>
@@ -322,7 +419,7 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
         <textarea aria-label="Rules" rows={4} value={rules} maxLength={6000} onChange={(e) => setRules(e.target.value)} placeholder="Keep it under 800 words. Use British spelling. Cite a source for every number." />
         <Done />
       </Dialog>}
-      {opt === "crew" && <Dialog title="Crew" onClose={closeOpt}>
+      {opt === "crew" && <Dialog title="Steps & extras" onClose={closeOpt}>
         <p className="muted">Writers make the work; a second check reads it and raises problems for you to decide.</p>
         <ul className="plain crew-compact">
           {(chosen?.team ?? []).map((r) => <li key={r.role} title={r.does}><strong>{r.label}</strong> <span className={`side ${r.side}`}>{r.side === "writing" ? "Writes" : "Checks"}</span></li>)}
@@ -342,13 +439,6 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
           <input type="checkbox" disabled={!canSearch} checked={webOn && canSearch} onChange={(e) => setWeb(e.target.checked)} />
           <span><strong>Search the web first</strong> <span className="muted">{canSearch ? (kind === "social_publishing" ? "Recommended for posts: first checks each platform's current character limits, image sizes and hashtag norms on the web. Needs a paid model and adds a small search fee." : WEB_HELP) : "Needs an OpenRouter, Anthropic or OpenAI key. Until then, add web page addresses as sources."}</span></span>
         </label>
-        <Done />
-      </Dialog>}
-      {opt === "models" && <Dialog title="Models" onClose={closeOpt}>
-        <ProviderPick label="Writing side" side="writing" value={author} onChange={setAuthor} />
-        {rev && <ProviderPick label="Checking side" side="checking" value={rev} onChange={setReviewer} />}
-        {reviewer && <div className="actions tight"><button className="ghost" onClick={() => setReviewer(null)}>Use the automatic checking side</button></div>}
-        <p className="muted">Checking works best on a model from a different maker than writing. After the project exists you can choose a model for each step.</p>
         <Done />
       </Dialog>}
 
@@ -375,6 +465,20 @@ export default function NewProject({ onOpen, onBack, restart, next, nextName, ta
         </div>
       </div>
     </div>
+  );
+}
+
+/** The pages, files and results to be added when the project is created, each with Leave out. */
+function StagedList({ staged, pathInfo, onLeave }: { staged: Staged[]; pathInfo: Record<string, PathInfo>; onLeave: (i: number) => void }) {
+  return (
+    <ul className="plain staged" aria-label="To be read">
+      {staged.map((f, i) => (
+        <li key={i}>
+          <span title={f.kind === "path" ? f.value : undefined}>{f.kind === "url" && <Chip tone="info">Web</Chip>}{f.kind === "results" && <Chip tone="info">Project</Chip>} {f.kind === "path" ? pathLabel(f.value, pathInfo[f.value]) : f.kind === "file" ? `${f.file.name} · ${sizeLabel(f.file.size)}` : shown(f)}</span>
+          <button className="ghost" onClick={() => onLeave(i)} aria-label={`Leave out ${shown(f)}`}>Leave out</button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

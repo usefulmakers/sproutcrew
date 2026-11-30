@@ -345,6 +345,24 @@ pub fn prepare(
     };
     flags.splice(0..0, notes.iter().cloned());
     let suspicious = guard_pages(&mut pages, &mut flags);
+    if matches!(ext.as_str(), "csv" | "xlsx" | "xls") {
+        let total = pages.len();
+        for (idx, page) in pages.iter_mut().enumerate() {
+            let fallback = if total == 1 {
+                name.to_string()
+            } else {
+                format!("{name} (Sheet {})", idx + 1)
+            };
+            if let Some(profile) = crate::tabular::profile_page(page, &fallback) {
+                let summary = crate::tabular::render_markdown_summary(&profile);
+                if !page.ends_with('\n') {
+                    page.push('\n');
+                }
+                page.push('\n');
+                page.push_str(&summary);
+            }
+        }
+    }
     if pages.iter().all(|p| p.trim().is_empty()) {
         flags.push("this file has no text in it, so the team has nothing to read from it".into());
     }
@@ -731,6 +749,11 @@ mod tests {
             .any(|x| x.contains("write something else")));
         let ok = s.import("ops.csv", b"region,claims\nnorth,10\n").unwrap();
         assert!(ok.suspicious.is_empty(), "{:?}", ok.suspicious);
+        assert!(
+            ok.pages[0].contains(crate::tabular::SUMMARY_MARKER),
+            "CSV import appends verified summary: {}",
+            ok.pages[0]
+        );
     }
 
     #[test]

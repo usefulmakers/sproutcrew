@@ -6,7 +6,7 @@ import { Chip, Ctx, text } from "./ui";
 import { firstAndRest, resultLine } from "./verdict";
 
 type Final = {
-  files: { kind: "word" | "pdf" | "deck" | "sheet" | "keynote"; path: string }[]; notes: string[]; open: string;
+  files: { kind: "word" | "pdf" | "deck" | "sheet"; path: string }[]; notes: string[]; open: string;
   /** The folder in Documents the files were saved to, or null when they could not be (they are then in the project). */
   folder?: string | null;
   /** What the draft lacks that only the person can supply. Files are made once there are none, or the person finished around them. */
@@ -16,7 +16,7 @@ type Final = {
   /** The steps that get the person's answer as a note, and the steps to run again after it. */
   note_steps?: string[]; rerun?: string[];
 };
-const KIND: Record<string, [string, string]> = { word: ["Word document", "Doc"], pdf: ["PDF", "PDF"], deck: ["PowerPoint deck", "Ppt"], sheet: ["Excel workbook (the tables, as values)", "Xls"], keynote: ["Keynote deck", "Key"] };
+const KIND: Record<string, [string, string]> = { word: ["Word document", "Doc"], pdf: ["PDF", "PDF"], deck: ["PowerPoint deck", "Ppt"], sheet: ["Excel workbook", "Xls"] };
 
 /** The lines the second check listed. A long list shows its first three and the rest behind "Show all N", so it does not
  *  push what the person has to do off the screen. A "do not send" list is always whole. */

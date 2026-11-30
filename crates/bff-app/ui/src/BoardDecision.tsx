@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, State } from "./api";
-import { costText, Estimate, tokenCapWarning } from "./Preflight";
+import { costText, creditWarning, Estimate, tokenCapWarning } from "./Preflight";
 import { modelOf } from "./graph";
 import Questions from "./Questions";
 import { kindOf, primaryOf, riskWord, DecisionItem } from "./queue";
@@ -97,6 +97,7 @@ export default function BoardDecision({ item, onOpen, onDecided, back, queue, sh
             <Section title="Cost" flag={estimate && tokenCapWarning(estimate) ? "Over the token cap" : undefined} tone="warn" open={!!estimate && !!tokenCapWarning(estimate)} value={estimate ? (estimate.max_usd === null ? "unknown" : `at most $${estimate.max_usd.toFixed(2)}${s.project_limit ? ` of $${s.project_limit.cap.toFixed(2)}` : ""}`) : "reading"}>
               <p>{estimate ? `This plan costs ${costText(estimate)}` : "Reading the prices."}{s.project_limit ? ` Paid models stop at $${s.project_limit.cap.toFixed(2)} for this project.` : ""}</p>
               {estimate && tokenCapWarning(estimate) && <p className="notice warn" role="alert">{tokenCapWarning(estimate)}</p>}
+              {estimate && creditWarning(estimate) && <p className="notice warn">{creditWarning(estimate)}</p>}
             </Section>
             <Section title="What it reads" value={`${s.sources.length} ${s.sources.length === 1 ? "source" : "sources"}`} flag={fresh ? "New" : undefined} tone="info" open={fresh}>
               {s.sources.length ? <ul className="plain">{s.sources.map((x) => <li key={x.id}>{x.title || x.name}</li>)}</ul> : <p className="muted">No sources. The crew works from the brief.</p>}

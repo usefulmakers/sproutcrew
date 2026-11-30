@@ -208,7 +208,6 @@ fn api_code_workflow_stops_for_diff_approval_before_dependent_steps() {
         ],
         fallbacks: vec![],
         privacy: Default::default(),
-        keynote: false,
     };
     app.save_plan(serde_json::to_value(plan).unwrap(), 2)
         .unwrap();

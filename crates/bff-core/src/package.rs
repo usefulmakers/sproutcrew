@@ -305,21 +305,28 @@ fn slide_point(text: &str) -> Option<String> {
         let at = cut.rfind(' ').unwrap_or(cut.len());
         point = format!("{}…", cut[..at].trim_end_matches([',', ';', ':', ' ']));
     }
+    // Strip unbalanced inline Markdown markers left by sentence splitting (e.g. "**Decision: ..." split before "**").
+    if point.matches("**").count() % 2 == 1 {
+        point = point.replace("**", "");
+    }
+    if point.matches('`').count() % 2 == 1 {
+        point = point.replace('`', "");
+    }
     let point = point.trim().to_string();
     (!point.is_empty()).then_some(point)
 }
 
-/// A short deck from a document: its title, then a slide for each `##` section (twelve at most) with up to five
-/// points, each the first sentence of a paragraph or list item. Tables, code, and the notes for the team are not
-/// points. A document with no sections gets one "Summary" slide from its opening.
+/// A short deck from a document: its title, the opening recommendation as an Executive summary slide (when present),
+/// then a slide for each `##` section (twelve at most) with up to five concise points plus any compact table in that
+/// section. Code blocks and team-only notes are omitted.
 pub fn deck_from_document(md: &str) -> String {
     let (md, _) = crate::clientfiles::strip_internal(md);
     let mut title: Option<String> = None;
-    // The opening before the first section, then each section's title and points.
-    let mut slides: Vec<(String, Vec<String>)> = vec![(String::new(), vec![])];
+    // The opening before the first section, then each section's title, points, and optional first compact table.
+    let mut slides: Vec<(String, Vec<String>, Vec<String>)> = vec![(String::new(), vec![], vec![])];
     let mut buffer: Vec<String> = vec![];
     let mut fence: Option<char> = None;
-    fn flush(buffer: &mut Vec<String>, slides: &mut [(String, Vec<String>)]) {
+    fn flush(buffer: &mut Vec<String>, slides: &mut [(String, Vec<String>, Vec<String>)]) {
         let text = buffer.join(" ");
         buffer.clear();
         let points = &mut slides.last_mut().expect("a slide").1;
@@ -349,8 +356,17 @@ pub fn deck_from_document(md: &str) -> String {
             flush(&mut buffer, &mut slides);
             match level {
                 1 if title.is_none() && slides.len() == 1 => title = Some(text.to_string()),
-                1 | 2 => slides.push((text.to_string(), vec![])),
+                1 | 2 => slides.push((text.to_string(), vec![], vec![])),
                 _ => {}
+            }
+            continue;
+        }
+        if line.starts_with('|') {
+            flush(&mut buffer, &mut slides);
+            let tbl = &mut slides.last_mut().expect("a slide").2;
+            // Keep up to one compact table per section (header + separator + up to 8 data rows).
+            if tbl.len() < 10 {
+                tbl.push(line.to_string());
             }
             continue;
         }
@@ -366,7 +382,6 @@ pub fn deck_from_document(md: &str) -> String {
                     .filter(|_| digits > 0)
             });
         if line.is_empty()
-            || line.starts_with('|')
             || line.starts_with("![")
             || (line.len() >= 3 && line.chars().all(|c| matches!(c, '-' | '*' | '_')))
         {
@@ -380,18 +395,29 @@ pub fn deck_from_document(md: &str) -> String {
     }
     flush(&mut buffer, &mut slides);
     let opening = slides.remove(0);
-    if slides.is_empty() && !opening.1.is_empty() {
-        slides.push(("Summary".to_string(), opening.1));
+    if !opening.1.is_empty() || !opening.2.is_empty() {
+        let heading = if slides.is_empty() {
+            "Summary".to_string()
+        } else {
+            "Executive summary".to_string()
+        };
+        slides.insert(0, (heading, opening.1, opening.2));
     }
     let mut out = title.map_or(String::new(), |t| format!("# {t}\n\n"));
-    for (heading, points) in slides
+    for (heading, points, table) in slides
         .into_iter()
-        .filter(|s| !s.1.is_empty())
+        .filter(|s| !s.1.is_empty() || s.2.len() >= 3)
         .take(DECK_SLIDES)
     {
         out.push_str(&format!("## {heading}\n\n"));
         for p in points {
             out.push_str(&format!("- {p}\n"));
+        }
+        if table.len() >= 3 {
+            out.push('\n');
+            for row in table {
+                out.push_str(&format!("{row}\n"));
+            }
         }
         out.push('\n');
     }
@@ -1076,34 +1102,41 @@ mod tests {
 
     #[test]
     fn a_deck_made_from_a_document_has_a_slide_for_each_section_with_a_few_short_points() {
-        let doc = "# Why the freight is late\n\nThe lede paragraph. It is skipped by the slides.\n\n## What happened\n\nPort delays hit in March. Nobody told the carriers.\n\nVolumes were up 12% on the year, e.g. in April. More text.\n\n- First point here. And more.\n- Second point\n- Third point\n- Fourth point\n\n## What it cost\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode is not a point.\n```\n\nIt cost **$40k** in fees? Yes.\n\n## What to do\n\nSwitch carriers.\n\n### A detail\n\nAnd renegotiate rates.\n";
+        let doc = "# Why the freight is late\n\nThe lede recommendation. Ship on Friday.\n\n## What happened\n\nPort delays hit in March. Nobody told the carriers.\n\nVolumes were up 12% on the year, e.g. in April. More text.\n\n- **Decision: First point here. And more.**\n- Second point\n- Third point\n- Fourth point\n\n## What it cost\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode is not a point.\n```\n\nIt cost **$40k** in fees? Yes.\n\n## What to do\n\nSwitch carriers.\n\n### A detail\n\nAnd renegotiate rates.\n";
         let deck = deck_from_document(doc);
         assert!(deck.starts_with("# Why the freight is late\n"), "{deck}");
         let sections: Vec<&str> = deck.split("\n## ").skip(1).collect();
-        assert_eq!(sections.len(), 3, "{deck}");
-        for s in &sections {
-            let points = s.lines().filter(|l| l.starts_with("- ")).count();
-            assert!((1..=5).contains(&points), "{s}");
-        }
-        assert!(sections[0].starts_with("What happened"));
+        assert_eq!(sections.len(), 4, "{deck}");
         assert!(
-            sections[0].contains("- Port delays hit in March\n"),
+            sections[0].starts_with("Executive summary")
+                && sections[0].contains("- The lede recommendation\n"),
+            "opening recommendation is kept as slide 2: {deck}"
+        );
+        assert!(sections[1].starts_with("What happened"));
+        assert!(
+            sections[1].contains("- Port delays hit in March\n"),
             "first sentence only, no full stop: {deck}"
         );
-        assert!(!sections[0].contains("Nobody told"));
+        assert!(!sections[1].contains("Nobody told"));
         assert!(
-            sections[0].contains("- Volumes were up 12% on the year, e.g. in April\n"),
-            "{deck}"
-        );
-        assert!(sections[0].contains("- First point here\n") && !sections[0].contains("Fourth"));
-        assert!(!deck.contains("lede") && !deck.contains("code is not") && !deck.contains('|'));
-        assert!(
-            sections[1].contains("- It cost **$40k** in fees?"),
+            sections[1].contains("- Volumes were up 12% on the year, e.g. in April\n"),
             "{deck}"
         );
         assert!(
-            sections[2].contains("- Switch carriers\n")
-                && sections[2].contains("- And renegotiate rates\n")
+            sections[1].contains("- Decision: First point here\n")
+                && !sections[1].contains("**Decision:"),
+            "unbalanced bold markers from mid-bold split are cleaned: {deck}"
+        );
+        assert!(!sections[1].contains("Fourth"));
+        assert!(!deck.contains("code is not"));
+        assert!(
+            sections[2].contains("| a | b |")
+                && sections[2].contains("- It cost **$40k** in fees?"),
+            "tables are preserved for structured slide rendering: {deck}"
+        );
+        assert!(
+            sections[3].contains("- Switch carriers\n")
+                && sections[3].contains("- And renegotiate rates\n")
         );
         // It is a deck the exporter reads: a title, and a slide for each section.
         let parsed = crate::office_export::parse("T", "", &deck).unwrap();
@@ -1113,7 +1146,7 @@ mod tests {
                 .iter()
                 .filter(|b| b.kind == "heading" && b.level == 2)
                 .count(),
-            3
+            4
         );
     }
 

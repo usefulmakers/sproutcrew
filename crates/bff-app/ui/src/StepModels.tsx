@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, Plan, Stage, StepModel } from "./api";
 import { modelOf } from "./graph";
 import { secondCheckOf } from "./secondcheck";
-import { Choice, ProviderPick } from "./Pick";
+import { Choice, CrewModelPick } from "./CrewPicker";
 import { Ctx, effort, Monogram, provider, roleName, text } from "./ui";
 
 /** One row per step with the provider and model it runs on. A step starts on its role's model, and choosing another
@@ -54,7 +54,7 @@ export default function StepModels({ ctx, plan }: { ctx: Ctx; plan: Plan }) {
             </li>,
             open === st.id && m && (
               <li key={`${st.id}-pick`} className="drawer">
-                <ProviderPick label="" value={[m.route, m.model, m.effort]} onChange={(c) => pick(st, c)} />
+                <CrewModelPick label="Model" role={side === "checking" ? "checks" : "writes"} value={[m.route, m.model, m.effort]} onChange={(c) => pick(st, c)} />
                 {st.uses && <button className="ghost" onClick={() => setEdits({ ...edits, [st.id]: null })}>Use the {roleName(st.owner_role)} default</button>}
               </li>
             ),

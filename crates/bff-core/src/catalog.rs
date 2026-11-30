@@ -15,8 +15,8 @@ pub const USER_URL: &str = "https://openrouter.ai/api/v1/models/user";
 pub const MAX_AGE_SECS: u64 = 24 * 60 * 60;
 pub const FILE: &str = "openrouter-models.json";
 
-/// New projects start here. Nitish chose these on Nov 10, 2026.
-pub const DEFAULT_WRITING: &str = "anthropic/claude-haiku-5.5";
+/// New projects start here. Upgraded from Haiku 5.5 to Sonnet 5.5 on Nov 27, 2026 for knowledge-work quality.
+pub const DEFAULT_WRITING: &str = "anthropic/claude-sonnet-5.5";
 pub const DEFAULT_CHECKING: &str = "mistralai/mistral-small-2603";
 
 /// The app's own short list at the top of the picker, for each side of the crew.
@@ -24,7 +24,11 @@ pub fn recommended(checking: bool) -> &'static [&'static str] {
     if checking {
         &[DEFAULT_CHECKING, "deepseek/deepseek-v4.1-flash"]
     } else {
-        &[DEFAULT_WRITING, "openai/gpt-6.1-terra"]
+        &[
+            DEFAULT_WRITING,
+            "openai/gpt-6.1-terra",
+            "anthropic/claude-haiku-5.5",
+        ]
     }
 }
 
@@ -41,6 +45,10 @@ pub struct Model {
     pub free: bool,
     /// Whether the model reads images as well as text, as the list says.
     pub sees_images: bool,
+    /// The most output tokens the model's main provider gives one answer (`top_provider.max_completion_tokens`).
+    /// `None` is unknown, and lists saved before November 27, 2026 do not have it.
+    #[serde(default)]
+    pub max_output: Option<u64>,
 }
 
 /// A price string in dollars per token as dollars per million tokens. Missing, unreadable or negative is unknown.
@@ -88,6 +96,9 @@ pub fn parse(list: &Value) -> Vec<Model> {
                 output_per_mtok: output,
                 free,
                 sees_images,
+                max_output: m["top_provider"]["max_completion_tokens"]
+                    .as_u64()
+                    .filter(|n| *n > 0),
             })
         })
         .collect();
@@ -104,7 +115,17 @@ pub struct Saved {
 
 impl Saved {
     pub fn stale(&self, now: u64) -> bool {
-        now.saturating_sub(self.fetched_at) > MAX_AGE_SECS
+        // A list saved before output limits were kept is fetched again, so requests can be held to them.
+        let no_limits =
+            !self.models.is_empty() && self.models.iter().all(|m| m.max_output.is_none());
+        no_limits || now.saturating_sub(self.fetched_at) > MAX_AGE_SECS
+    }
+
+    /// The output tokens to ask `model` for: `bound`, or less when the model allows less (docs/issues.md 162).
+    pub fn output_for(&self, model: &str, bound: u64) -> u64 {
+        self.find(model)
+            .and_then(|m| m.max_output)
+            .map_or(bound, |m| m.min(bound))
     }
 
     pub fn find(&self, id: &str) -> Option<&Model> {
@@ -187,6 +208,7 @@ pub fn offline() -> Vec<Model> {
             output_per_mtok: None,
             free: id == "openrouter/free",
             sees_images: false,
+            max_output: None,
         })
         .collect()
 }
@@ -199,7 +221,7 @@ mod tests {
     fn list() -> Value {
         json!({"data": [
             {"id": "baidu/ernie-5.5-flash-preview", "name": "Baidu: ERNIE 5.5", "context_length": 1024000,
-             "architecture": {"input_modalities": ["text", "image"]},
+             "architecture": {"input_modalities": ["text", "image"]}, "top_provider": {"max_completion_tokens": 65536},
              "pricing": {"prompt": "0.00000028", "completion": "0.00000113"}},
             {"id": "openrouter/auto", "name": "Auto Router", "context_length": 2000000,
              "pricing": {"prompt": "-1", "completion": "-1"}},
@@ -406,5 +428,35 @@ mod tests {
             .any(|x| x.id == DEFAULT_WRITING && x.input_per_mtok.is_none()));
         assert!(m.iter().any(|x| x.id == DEFAULT_CHECKING));
         assert!(m.iter().all(|x| crate::route::model_known("R12", &x.id)));
+    }
+
+    #[test]
+    fn a_model_is_asked_for_no_more_output_than_it_allows() {
+        let list = serde_json::json!({"data": [
+            {"id": "google/gemma-4-31b-it", "name": "Gemma", "context_length": 262144, "top_provider": {"max_completion_tokens": 16384},
+             "pricing": {"prompt": "0.0000004", "completion": "0.0000004"}},
+            {"id": "anthropic/claude-haiku-5.5", "name": "Haiku", "context_length": 1000000, "top_provider": {"max_completion_tokens": 128000},
+             "pricing": {"prompt": "0.0000001", "completion": "0.0000005"}},
+            {"id": "mistralai/mistral-small-2603", "name": "Mistral", "pricing": {"prompt": "0", "completion": "0"}}]});
+        let saved = Saved {
+            fetched_at: 100,
+            models: parse(&list),
+        };
+        assert_eq!(saved.output_for("google/gemma-4-31b-it", 100_000), 16_384);
+        assert_eq!(
+            saved.output_for("anthropic/claude-haiku-5.5", 100_000),
+            100_000
+        );
+        assert_eq!(
+            saved.output_for("mistralai/mistral-small-2603", 100_000),
+            100_000,
+            "unknown keeps the bound"
+        );
+        assert!(!saved.stale(100));
+        let old = Saved {
+            fetched_at: 100,
+            models: offline(),
+        };
+        assert!(old.stale(100), "a list without limits is fetched again");
     }
 }

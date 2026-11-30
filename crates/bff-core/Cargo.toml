@@ -21,6 +21,12 @@ rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
 base64 = "0.22"
 ed25519-dalek = "2.2"
 plist = "1"
+rust_xlsxwriter = "0.104"
+resvg = "0.50"
 
 [build-dependencies]
+typify = "0.8"
+schemars = "0.8"
 serde_json = "1"
+prettyplease = "0.2"
+syn = "2"

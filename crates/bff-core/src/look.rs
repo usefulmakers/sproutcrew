@@ -424,16 +424,34 @@ pub fn from_file(
     ))
 }
 
-/// The built-in starting points: a structure and a style note each, with SproutCrew's own look.
+/// The built-in starting points: curated typography, colour, section structure, and writing style
+/// for Word, PDF, and PowerPoint exports. Every starter uses commercial-safe system or bundled
+/// fonts and can be customised or reset to SproutCrew's default look per project.
 pub fn starters() -> Vec<(&'static str, Saved)> {
-    let s = |id: &'static str, name: &str, outline: &[&str], style: &str| {
+    let make_look = |font: &str,
+                     heading_font: Option<&str>,
+                     accent: &str,
+                     body_pt: f32,
+                     margins_mm: [u32; 4]| {
+        Look {
+            font: font.into(),
+            accent: accent.into(),
+            heading_font: heading_font.map(str::to_string),
+            body_pt: Some(body_pt),
+            margins_mm: Some(margins_mm),
+            page_mm: Some([216, 279]),
+            logo: None,
+            logo_px: None,
+        }
+    };
+    let s = |id: &'static str, name: &str, look: Look, outline: &[&str], style: &str| {
         (
             id,
             Saved {
                 name: name.into(),
                 from_id: "starter".into(),
                 from_name: name.into(),
-                look: None,
+                look: Some(look),
                 has_logo: false,
                 outline: outline.iter().map(|x| x.to_string()).collect(),
                 style: style.into(),
@@ -441,9 +459,83 @@ pub fn starters() -> Vec<(&'static str, Saved)> {
         )
     };
     vec![
-        s("case_study", "Case study", &["Summary", "The situation", "What the evidence shows", "Options", "Recommendation", "Risks and how to manage them", "Next 90 days"], "Lead with the answer. Write for a busy executive: short sentences, one idea per paragraph, every number with its source. Write in a neutral third person."),
-        s("proposal", "Proposal", crate::playbook::Playbook::Proposal.required(), "Be specific and testable: number the requirements, give each risk a likelihood and an effect, and keep goals apart from non-goals. Write as the team proposing it: we and our."),
-        s("research_brief", "Research brief", &["The answer", "What the sources show", "Where they disagree", "What is still unknown", "Sources"], "One page for a busy reader. Answer first. Keep each claim next to the source it comes from, and say plainly what the sources do not answer."),
+        s(
+            "case_study",
+            "Case study",
+            make_look("Helvetica Neue", Some("Georgia"), "1E3A5F", 10.5, [22, 22, 22, 22]),
+            &[
+                "Summary",
+                "The situation",
+                "What the evidence shows",
+                "Options",
+                "Recommendation",
+                "Risks and how to manage them",
+                "Next 90 days",
+            ],
+            "Lead with the answer. Write for a busy executive: short sentences, one idea per paragraph, every number with its source. Write in a neutral third person.",
+        ),
+        s(
+            "proposal",
+            "Proposal",
+            make_look("Helvetica Neue", None, "C82856", 10.5, [20, 20, 20, 20]),
+            crate::playbook::Playbook::Proposal.required(),
+            "Be specific and testable: number the requirements, give each risk a likelihood and an effect, and keep goals apart from non-goals. Write as the team proposing it: we and our.",
+        ),
+        s(
+            "research_brief",
+            "Research brief",
+            make_look("Georgia", Some("Georgia"), "1F5C4A", 11.0, [24, 24, 24, 24]),
+            &[
+                "The answer",
+                "What the sources show",
+                "Where they disagree",
+                "What is still unknown",
+                "Sources",
+            ],
+            "One page for a busy reader. Answer first. Keep each claim next to the source it comes from, and say plainly what the sources do not answer.",
+        ),
+        s(
+            "board_deck",
+            "Board deck",
+            make_look("Helvetica Neue", Some("Helvetica Neue"), "0F2C59", 11.0, [18, 20, 18, 20]),
+            &[
+                "Executive summary",
+                "What changed this period",
+                "Key metrics and financials",
+                "Strategic options",
+                "Recommendation and ask",
+                "Risks and mitigations",
+                "90-day milestones",
+            ],
+            "Use action titles that state the takeaway rather than the topic. Keep each section crisp (3 to 5 bullets or one structured table) so every point translates cleanly onto slides.",
+        ),
+        s(
+            "strategy_plan",
+            "Launch & strategy plan",
+            make_look("Helvetica Neue", Some("Avenir Next"), "8F1D3D", 10.5, [22, 22, 22, 22]),
+            &[
+                "Recommendation",
+                "Target audience and positioning",
+                "Channel plan and budget",
+                "Launch timeline",
+                "Success metrics and retention",
+                "Risks and contingencies",
+            ],
+            "Commit to one sharp positioning and channel bet. Put every dollar into an itemized budget table with a Total row, name concrete launch dates, and tie every tactic to a retention metric.",
+        ),
+        s(
+            "investment_memo",
+            "Executive decision memo",
+            make_look("Palatino", Some("Palatino"), "2E3440", 11.0, [25, 25, 25, 25]),
+            &[
+                "Thesis and recommendation",
+                "Problem and market context",
+                "Evidence and financial picture",
+                "Key risks and counter-arguments",
+                "Decision criteria and next steps",
+            ],
+            "Write in calm, direct prose like a partner memo. State the thesis in the opening paragraph, steel-man the main counter-argument, and specify the exact conditions that would reverse the decision.",
+        ),
     ]
 }
 
@@ -786,14 +878,26 @@ mod tests {
     }
 
     #[test]
-    fn there_are_three_starters_with_sections_and_a_style_and_no_look() {
+    fn bundled_starters_have_curated_looks_sections_and_valid_styles() {
         let s = starters();
         assert_eq!(
             s.iter().map(|x| x.0).collect::<Vec<_>>(),
-            ["case_study", "proposal", "research_brief"]
+            [
+                "case_study",
+                "proposal",
+                "research_brief",
+                "board_deck",
+                "strategy_plan",
+                "investment_memo"
+            ]
         );
-        for (_, t) in &s {
-            assert!(t.look.is_none() && t.outline.len() >= 5 && !t.style.is_empty());
+        for (id, t) in &s {
+            assert!(
+                t.look.is_some(),
+                "starter {id} should include a visual look"
+            );
+            assert!(t.outline.len() >= 5, "starter {id} outline too short");
+            assert!(!t.style.is_empty(), "starter {id} style missing");
             assert_eq!(check(t).unwrap(), *t);
         }
     }

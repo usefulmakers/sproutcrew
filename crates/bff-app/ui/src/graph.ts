@@ -51,6 +51,17 @@ export function runningIds(busy: string): string[] {
 
 type Shaped = { id: string; title: string; owner_role: string; guide?: string; after?: string[] };
 export type NewStep = { id: string; title: string; owner_role: string; guide: string; after: string };
+export type StepEdit = { title?: string; owner_role?: string; guide?: string };
+
+/** Moves `id` one slot earlier (-1) or later (+1) in `order`, returning a new list or the original if at an edge. */
+export function moveStep(order: string[], id: string, delta: -1 | 1): string[] {
+  const i = order.indexOf(id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= order.length) return order;
+  const next = [...order];
+  [next[i], next[j]] = [next[j], next[i]];
+  return next;
+}
 
 /** The id for a step a person adds: lowercase letters, digits, and underscores from the title, not already taken. */
 export function stepId(title: string, taken: string[]): string {
@@ -60,13 +71,25 @@ export function stepId(title: string, taken: string[]): string {
   return id;
 }
 
-/** The plan's steps after a person leaves some out and adds others. A step that waited for a step that is gone waits
- *  for what that step waited for, so the flow stays connected and nothing waits for a step that is not there. A new
- *  step goes right after the step it waits for. When nothing changes the steps come back as they were, so the
- *  plan's approval is not disturbed. Every step in a changed plan names what it waits for. */
-export function reshape(steps: Shaped[], off: string[], added: NewStep[]): Shaped[] {
-  if (off.length === 0 && added.length === 0) return steps;
-  const needs = new Map<string, string[]>(steps.map((s, i) => [s.id, needsOf(steps, i)]));
+/** The plan's steps after a person leaves some out, edits instructions/titles/roles, reorders, or adds new steps.
+ *  A step that waited for a step that is gone waits for what that step waited for, so the flow stays connected and
+ *  nothing waits for a step that is not there. Reordering rewires sequential dependencies cleanly without cycles.
+ *  When nothing changes the steps come back as they were, so the plan's approval is not disturbed. */
+export function reshape(
+  steps: Shaped[],
+  off: string[],
+  added: NewStep[],
+  edits: Record<string, StepEdit> = {},
+  order?: string[],
+): Shaped[] {
+  const hasEdits = Object.keys(edits).length > 0;
+  const reordered = !!order && order.length === steps.length && order.some((id, i) => id !== steps[i]?.id);
+  if (off.length === 0 && added.length === 0 && !hasEdits && !reordered) return steps;
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const baseSteps: Shaped[] = reordered
+    ? order!.map((id) => byId.get(id)!).filter(Boolean).map((s, i, arr) => ({ ...s, after: i > 0 ? [arr[i - 1].id] : [] }))
+    : steps;
+  const needs = new Map<string, string[]>(baseSteps.map((s, i) => [s.id, needsOf(baseSteps, i)]));
   const gone = new Set(off);
   const live = (id: string, seen = new Set<string>()): string[] => {
     if (!gone.has(id)) return [id];
@@ -74,19 +97,29 @@ export function reshape(steps: Shaped[], off: string[], added: NewStep[]): Shape
     seen.add(id);
     return (needs.get(id) ?? []).flatMap((d) => live(d, seen));
   };
-  const direct = new Map<string, string[]>(steps.filter((s) => !gone.has(s.id)).map((s) => [s.id, [...new Set((needs.get(s.id) ?? []).flatMap((d) => live(d)))]]));
+  const direct = new Map<string, string[]>(baseSteps.filter((s) => !gone.has(s.id)).map((s) => [s.id, [...new Set((needs.get(s.id) ?? []).flatMap((d) => live(d)))]]));
   const above = (id: string, seen = new Set<string>()): Set<string> => {
     for (const d of direct.get(id) ?? []) if (!seen.has(d)) { seen.add(d); above(d, seen); }
     return seen;
   };
   // A step need not wait for something that a step it already waits for waits for.
   const lean = (deps: string[]) => deps.filter((d) => !deps.some((o) => o !== d && above(o).has(d)));
-  const kept = steps.filter((s) => !gone.has(s.id)).map((s) => ({ ...s, after: lean(direct.get(s.id) ?? []) }));
+  const applyEdit = (s: Shaped): Shaped => {
+    const e = edits[s.id];
+    if (!e) return s;
+    return {
+      ...s,
+      title: e.title !== undefined ? e.title : s.title,
+      owner_role: e.owner_role !== undefined ? e.owner_role : s.owner_role,
+      guide: e.guide !== undefined ? e.guide : s.guide,
+    };
+  };
+  const kept = baseSteps.filter((s) => !gone.has(s.id)).map((s) => applyEdit({ ...s, after: lean(direct.get(s.id) ?? []) }));
   const out: Shaped[] = [...kept];
   for (const a of added) {
     const target = lean(a.after ? live(a.after) : []);
     const at = target.length ? Math.max(...target.map((t) => out.findIndex((s) => s.id === t))) + 1 : out.length;
-    out.splice(at, 0, { id: a.id, title: a.title, owner_role: a.owner_role, guide: a.guide, after: target });
+    out.splice(at, 0, applyEdit({ id: a.id, title: a.title, owner_role: a.owner_role, guide: a.guide, after: target }));
   }
   return out;
 }

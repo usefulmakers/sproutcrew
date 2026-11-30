@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reshape, stepId } from "../src/graph.ts";
+import { moveStep, reshape, stepId } from "../src/graph.ts";
 
 const chain = [
   { id: "frame", title: "Frame", owner_role: "analyst" },
@@ -59,4 +59,22 @@ test("a new step's id comes from its title and is never one already taken", () =
   assert.equal(stepId("Build a small prototype!", []), "build_a_small_prototype");
   assert.equal(stepId("Deck", ["deck"]), "deck_2");
   assert.equal(stepId("???", []), "step");
+});
+
+test("editing a step updates its title, role, and guide without losing dependencies", () => {
+  const out = reshape(chain, [], [], { recommend: { title: "Write exec memo", owner_role: "analyst", guide: "Lead with the decision." } });
+  assert.equal(out[2].title, "Write exec memo");
+  assert.equal(out[2].owner_role, "analyst");
+  assert.equal(out[2].guide, "Lead with the decision.");
+  assert.deepEqual(after(out, 2), ["analyse"]);
+});
+
+test("reordering steps swaps order and rewires sequential dependencies cleanly", () => {
+  const order = moveStep(chain.map((s) => s.id), "recommend", -1);
+  assert.deepEqual(order, ["frame", "recommend", "analyse", "deck", "final"]);
+  const out = reshape(chain, [], [], {}, order);
+  assert.deepEqual(out.map((s) => s.id), ["frame", "recommend", "analyse", "deck", "final"]);
+  assert.deepEqual(after(out, 0), []);
+  assert.deepEqual(after(out, 1), ["frame"]);
+  assert.deepEqual(after(out, 2), ["recommend"]);
 });

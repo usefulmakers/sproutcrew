@@ -1,20 +1,20 @@
 {
   "available": true,
-  "version": "2.2.3",
-  "url": "https://download.sproutcrew.app/releases/2.2.3/SproutCrew_2.2.3_aarch64.dmg",
-  "sha256": "b920d987b16ccd34e266fafe6429e93fcbd360cd964a1ea31aaab844ce6e7e54",
-  "size_bytes": 31197216,
+  "version": "2.3.0",
+  "url": "https://download.sproutcrew.app/releases/2.3.0/SproutCrew_2.3.0_aarch64.dmg",
+  "sha256": "d1d5f3a81283245418927618657d9951d0b86829d441ca8c7467c6f4c71c016b",
+  "size_bytes": 38236960,
   "reason": "Free public beta for Apple Silicon Macs. Signed and notarized; start-up checked on the build Mac. Updates are manual.",
   "materials": {
     "source": {
-      "url": "https://download.sproutcrew.app/releases/2.2.3/SproutCrew_2.2.3_mpl-sources.tar.gz",
-      "sha256": "0972e9fe0978631070ccac2724f76e515a83e06adcd4fa3d3fc2e3e97a1bcf45",
+      "url": "https://download.sproutcrew.app/releases/2.3.0/SproutCrew_2.3.0_mpl-sources.tar.gz",
+      "sha256": "c728ca98d21c76a8ac0ead834ec4dc96c18e89b7e3c24a6e9766c9123c4e7aee",
       "size_bytes": 158303
     },
     "notices": {
-      "url": "https://download.sproutcrew.app/releases/2.2.3/SproutCrew_2.2.3_notices.zip",
-      "sha256": "e2dc69954c5b958c0eb93289a8fc86db800e9a78194493318f424bb1e2801b75",
-      "size_bytes": 157718
+      "url": "https://download.sproutcrew.app/releases/2.3.0/SproutCrew_2.3.0_notices.zip",
+      "sha256": "a04196ae602360ae8fa0b56f1e78f6d3c2792e0c9d4ff226fa853d69d55f4b2c",
+      "size_bytes": 168076
     }
   }
 }

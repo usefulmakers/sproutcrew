@@ -307,3 +307,34 @@ fn a_step_stopped_by_a_limit_carries_the_kind_of_limit_in_the_project_state() {
     assert_eq!(state["failure_kinds"][&stage], "daily_cap");
     assert_eq!(state["failures"][&stage], note);
 }
+
+#[test]
+fn each_inbox_item_carries_when_it_came_to_need_the_person() {
+    let root = base("times");
+    // A plan set at 2 and not approved waits from 2, though the project is touched later.
+    let mut waiting =
+        Studio::open(Project::create(&root, "waiting", "A memo", 1).unwrap()).unwrap();
+    waiting
+        .set_plan(
+            plan_for(
+                Workflow::Writing,
+                "A memo",
+                ("R12", "openrouter/free", "medium"),
+                ("R12", "openrouter/free", "medium"),
+            )
+            .unwrap(),
+            2,
+        )
+        .unwrap();
+    let rows = bff_core::decision_inbox::collect("waiting", &waiting).unwrap();
+    let plan = rows.iter().find(|r| r.kind == "plan").unwrap();
+    assert_eq!(plan.at, 2);
+    // A step that failed at 40 waits from 40.
+    let mut s = studio(&root, "failing");
+    let st = s.plan().unwrap().stages[0].clone();
+    let d = s.dispatch(&st.id, 30).unwrap();
+    s.fail(&d, "the answer has no text", &[], 40).unwrap();
+    let rows = bff_core::decision_inbox::collect("failing", &s).unwrap();
+    let failed = rows.iter().find(|r| r.kind == "failure").unwrap();
+    assert_eq!(failed.at, 40);
+}

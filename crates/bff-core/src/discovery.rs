@@ -4,6 +4,7 @@
 //! live, and it never follows a symlink or writes. A selected skill is pinned by the hash of its file, so a
 //! later change is reported before the skill is used again.
 
+use crate::codex::mcp_server_names;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -208,6 +209,21 @@ pub fn discover(home: &Path) -> Discovery {
     d
 }
 
+/// Discovers skills and MCP servers under `home`, merged with SproutCrew's bundled first-party
+/// knowledge-work skills. If the user already installed a local skill with the same name, the
+/// user's local skill takes precedence.
+pub fn discover_with_builtins(home: &Path) -> Discovery {
+    let mut d = discover(home);
+    for builtin in crate::builtin_skills::list() {
+        if !d.skills.iter().any(|s| s.name == builtin.name) {
+            d.skills.push(builtin);
+        }
+    }
+    d.skills
+        .sort_by(|a, b| (&a.name, &a.source).cmp(&(&b.name, &b.source)));
+    d
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedSkill {
     pub name: String,
@@ -310,25 +326,6 @@ impl Selection {
         }
         out
     }
-}
-
-/// Names from `[mcp_servers.<name>]` table headers. Values are never read.
-fn mcp_server_names(config_toml: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for line in config_toml.lines() {
-        let Some(rest) = line.trim().strip_prefix("[mcp_servers.") else {
-            continue;
-        };
-        let name = if let Some(q) = rest.strip_prefix('"') {
-            q.split('"').next().unwrap_or_default()
-        } else {
-            rest.split(['.', ']']).next().unwrap_or_default()
-        };
-        if !name.is_empty() && !names.iter().any(|n| n == name) {
-            names.push(name.to_string());
-        }
-    }
-    names
 }
 
 #[cfg(test)]

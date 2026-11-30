@@ -2,8 +2,8 @@ import { pitch } from "./positioning";
 import { useEffect, useState } from "react";
 import { api, ApiRoute, AttentionStatus, Check, Info, OpenRouterLimits } from "./api";
 import LiquidSwitch from "./Switch";
-import { KEYS_CHANGED } from "./Pick";
-import { applyScheme, DEFAULT_SCHEME, loadScheme, SCHEMES, SchemeId } from "./scheme";
+import { KEYS_CHANGED } from "./CrewPicker";
+import LegalDialog, { LegalView } from "./LegalDialogs";
 import { Chip, Section, text, radioKeys, useConfirm } from "./ui";
 import { applyTheme, loadTheme, Theme } from "./theme";
 
@@ -14,7 +14,7 @@ function Preflight({ busy, guard }: { busy: string; guard: (f: () => Promise<unk
   const [at, setAt] = useState("");
   return (
     <Section title="Connection checks" value={res ? `${res.can_start ? "Passed" : "Failed"} · ${at}` : "not run yet"} flag={res && !res.can_start ? "Failed" : undefined} tone="bad">
-      <p className="muted">Checks your API setup, the document export tools and the free disk space. Subscription logins are never used.</p>
+      <p className="muted">Checks your API keys, Claude Code and Codex, the document export tools and the free disk space. SproutCrew never reads your Claude or ChatGPT sign-in.</p>
       <div className="actions">
         <button disabled={!!busy || running} onClick={() => { setRunning(true); void guard(async () => { try { setRes(await api.call("preflight")); setAt(`today at ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`); setErr(""); } catch (e) { setErr(text(e)); throw e; } }).finally(() => setRunning(false)); }}>{running ? "Checking" : "Run the checks"}</button>
 
@@ -37,9 +37,10 @@ function Preflight({ busy, guard }: { busy: string; guard: (f: () => Promise<unk
 
 /** Account setup is always completed on the provider's own website. */
 const KEY_CARDS = [
-  { route: "R12", name: "OpenRouter · recommended", short: "OpenRouter", site: "OpenRouter", where: "openrouter.ai/keys", limit: "New projects use Claude Haiku 5.5 to write and Mistral Small to check. Both are paid models, and they stop at the project's dollar limit. Free models are an option in the model picker; they have daily and per-minute limits, and availability varies. No paid fallback is selected automatically. OpenRouter forwards requests to the inference provider; both services' data policies apply." },
+  { route: "R12", name: "OpenRouter · recommended", short: "OpenRouter", site: "OpenRouter", where: "openrouter.ai/keys", limit: "New projects use Claude Sonnet 5.5 to write and Mistral Small to check. Both are paid models, and they stop at the project's dollar limit. Free models are an option in the model picker; they have daily and per-minute limits, and availability varies. No paid fallback is selected automatically. OpenRouter forwards requests to the inference provider; both services' data policies apply." },
   { route: "R3", name: "Anthropic (Claude) API", short: "Anthropic", site: "Anthropic", where: "platform.claude.com/settings/keys", limit: "API billing is separate from a Claude subscription. Set a spend limit in a dedicated Anthropic workspace before making its key." },
   { route: "R5", name: "OpenAI API", short: "OpenAI", site: "OpenAI", where: "platform.openai.com/api-keys", limit: "API billing is separate from ChatGPT. Project budgets can be alerts rather than hard spending caps. This app's default limit counts tokens, not dollars." },
+  { route: "R8", name: "xAI (Grok) API", short: "xAI", site: "xAI", where: "console.x.ai", limit: "API billing is separate from a SuperGrok or X Premium subscription, and this is not a Grok Build sign-in. Set a spending limit for the team in the xAI console. This app's default limit counts tokens, not dollars." },
   { route: "R9", name: "Google Gemini API", short: "Google Gemini", site: "Google AI Studio", where: "aistudio.google.com/app/apikey", limit: "Billing is set up in Google AI Studio and is separate from a Gemini app subscription. A key on the free tier has low request limits, and Google may use free-tier requests to improve its products. This app's default limit counts tokens, not dollars." },
 ];
 
@@ -168,34 +169,59 @@ function Routes() {
       </ul>
       {asking}
       <OwnService routes={routes} onRoutes={(r) => { setRoutes(r); window.dispatchEvent(new Event(KEYS_CHANGED)); }} />
-      <p className="notice">ChatGPT and Claude subscriptions are not connected by this beta. You approve execution plans before tasks run. AI-assisted planning also uses provider allowance. Paid API models can cost money; token limits are not a dollar spending guarantee. Check your provider’s billing controls.</p>
+      <p className="notice">To use a Claude or ChatGPT plan instead of a key, see Claude and ChatGPT plans below. You approve execution plans before tasks run. AI-assisted planning also uses provider allowance. Paid API models can cost money; token limits are not a dollar spending guarantee. Check your provider’s billing controls.</p>
     </Section>
   );
 }
 
 
-/** Google Docs: sign in once in the browser, view-only. */
-function GoogleDocs() {
-  const [st, setSt] = useState<{ available: boolean; connected: boolean } | null>(null);
-  const [busy, setBusy] = useState(false);
+type Tool = { name: string; path: string | null; version: string | null; chosen: string | null };
+const PLAN_TOOLS = [
+  { name: "claude", program: "Claude Code", plan: "Claude", signIn: "run claude and follow its sign-in", site: "claude.com/product/claude-code" },
+  { name: "codex", program: "Codex", plan: "ChatGPT", signIn: "run codex login", site: "developers.openai.com/codex" },
+];
+
+/** Claude and ChatGPT plans run through the person's own Claude Code and Codex. SproutCrew only looks for the
+ *  programs; it never signs in, and never reads or stores the sign-in (CLAUDE.md, November 26, 2026). */
+function Plans() {
+  const [tools, setTools] = useState<Tool[] | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [paths, setPaths] = useState<Record<string, string>>({});
   const [err, setErr] = useState("");
-  useEffect(() => { api.call<{ available: boolean; connected: boolean }>("google_docs_status").then(setSt).catch(() => setSt(null)); }, []);
-  const run = async (cmd: "connect_google_docs" | "disconnect_google_docs") => {
-    setBusy(true); setErr("");
-    try { setSt(await api.call<{ available: boolean; connected: boolean }>(cmd)); } catch (e) { setErr(text(e)); } finally { setBusy(false); }
+  const look = (cmd: "tools" | "choose_tool", args?: Record<string, unknown>) => {
+    setLooking(true); setErr("");
+    return api.call<Tool[]>(cmd, args).then((t) => { setTools(t); window.dispatchEvent(new Event(KEYS_CHANGED)); }).catch((e) => setErr(text(e))).finally(() => setLooking(false));
   };
-  return <Section title="Google Docs" value={st && !st.available ? "not available yet" : st?.connected ? "connected" : "not connected"}>
-    <p className="muted">Read a Google Doc into a project's sources. SproutCrew can only view documents, never edit them.</p>
-    {st && !st.available ? <p className="muted">Not available in this version yet.</p> : <>
-      <p className="muted">{st?.connected ? "Your Google sign-in is kept in this Mac’s Keychain. Disconnecting forgets it here; you can also remove SproutCrew’s access in your Google account." : "Connect opens Google’s sign-in page in your browser. Choose your account and allow viewing your documents, then come back here. It waits up to three minutes."}</p>
-      <div className="install-line">
-        {st?.connected
-          ? <button className="ghost" disabled={busy} onClick={() => void run("disconnect_google_docs")}>Disconnect</button>
-          : <button disabled={busy || !st} onClick={() => void run("connect_google_docs")}>{busy ? "Waiting for Google…" : "Connect Google Docs"}</button>}
-      </div>
-    </>}
-    {err && <p className="field-error" role="alert">{err}</p>}
-  </Section>;
+  useEffect(() => { void look("tools"); }, []);
+  const found = (n: string) => !!tools?.find((t) => t.name === n)?.path;
+  const value = tools ? PLAN_TOOLS.map((p) => `${p.program} ${found(p.name) ? "found" : "not found"}`).join(", ") : "looking";
+  return (
+    <Section title="Claude and ChatGPT plans" value={value} tone="info">
+      <p className="muted">A step can run on your Claude plan through Claude Code, or on your ChatGPT plan through Codex. Install the program and sign in to it yourself in Terminal. SproutCrew finds it, starts it for each step you approve, and never sees, stores or changes your sign-in. A step does not start when a plan window shows 75 percent or more used. Checking that your provider allows this is up to you, under the SproutCrew terms.</p>
+      <ul className="checks tools">
+        {PLAN_TOOLS.map((p) => {
+          const t = tools?.find((x) => x.name === p.name);
+          return (
+            <li key={p.name}>
+              <Chip tone={t?.path ? "ok" : "quiet"}>{t?.path ? "Found" : "Not found"}</Chip>
+              <span>{p.plan} plan · {p.program}</span>
+              <span className="muted">{t?.path ? `${t.version ?? "Version not known"} at ${t.path}` : `Install ${p.program} from ${p.site}, then ${p.signIn} in Terminal and choose Look again.`}</span>
+              <details className="tool-more">
+                <summary>Use a program in another place</summary>
+                <div className="install-line">
+                  <input aria-label={`Full path to ${p.program}`} placeholder={`/full/path/to/${p.name}`} value={paths[p.name] ?? ""} onChange={(e) => setPaths((x) => ({ ...x, [p.name]: e.target.value }))} />
+                  <button disabled={looking || !(paths[p.name] ?? "").trim()} onClick={() => void look("choose_tool", { name: p.name, path: paths[p.name] })}>Use this</button>
+                  {t?.chosen && <button className="ghost" disabled={looking} onClick={() => void look("choose_tool", { name: p.name, path: "" })}>Look in the usual places</button>}
+                </div>
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="actions"><button className="ghost" disabled={looking} onClick={() => void look("tools")}>{looking ? "Looking" : "Look again"}</button></div>
+      {err && <p className="field-error" role="alert">{err}</p>}
+    </Section>
+  );
 }
 
 /** Off until the person turns it on: app building and clickable prototypes write code that can run. */
@@ -240,28 +266,71 @@ function Notifications() {
   </Section>;
 }
 
+type AnalyticsStatus = {
+  enabled: boolean;
+  payload: {
+    schema: string;
+    app_version: string;
+    arch: string;
+    outcomes: Record<string, number>;
+    routes: Record<string, number>;
+    models: Record<string, number>;
+    exports: Record<string, number>;
+  };
+};
+
+/** Optional zero-ID cohort analytics: off by default, inspectable in full, cleared immediately on opt-out. */
+function ProductAnalytics() {
+  const [status, setStatus] = useState<AnalyticsStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api.call<AnalyticsStatus>("analytics_status").then(setStatus).catch(() => setErr("Analytics status could not be read."));
+  }, []);
+  const toggle = async (enabled: boolean) => {
+    setBusy(true); setErr("");
+    try { setStatus(await api.call<AnalyticsStatus>("set_analytics", { enabled })); }
+    catch (e) { setErr(text(e)); } finally { setBusy(false); }
+  };
+  const clear = async () => {
+    setBusy(true); setErr("");
+    try { setStatus(await api.call<AnalyticsStatus>("reset_analytics")); }
+    catch (e) { setErr(text(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Section title="Product analytics (optional)" value={!status ? "reading" : status.enabled ? "on · anonymous counts only" : "off"}>
+      <p className="muted">Off by default. When enabled, SproutCrew keeps anonymous aggregate counts of workflow types, model families, and export formats to help prioritize improvements — never prompts, briefs, files, project names, API keys, or any device identifier. Turning this off clears stored counts immediately.</p>
+      <div className="toggle-row">
+        <LiquidSwitch checked={status?.enabled ?? false} disabled={busy || !status} label="Share anonymous model and workflow counts" onChange={(on) => void toggle(on)} />
+        <span>Share anonymous model and workflow counts</span>
+      </div>
+      {status && (
+        <details>
+          <summary>Inspect exact data</summary>
+          <pre className="exact">{JSON.stringify(status.payload, null, 2)}</pre>
+          {status.enabled && (
+            <div className="actions tight">
+              <button className="ghost" disabled={busy} onClick={() => void clear()}>Clear stored counts</button>
+            </div>
+          )}
+        </details>
+      )}
+      {err && <p className="field-error" role="alert">{err}</p>}
+    </Section>
+  );
+}
+
 const MODES: { id: Theme; label: string }[] = [{ id: "system", label: "Match this Mac" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
 
 function Appearance() {
-  const [scheme, setScheme] = useState<SchemeId>(loadScheme());
   const [theme, setTheme] = useState<Theme>(loadTheme());
   return (
-    <Section title="Appearance" value={`${SCHEMES.find((c) => c.id === scheme)?.name ?? "Electric"}, ${MODES.find((m) => m.id === theme)?.label.toLowerCase() ?? "match this Mac"}`} open>
-      <p className="muted">Choose light or dark, and one of five color schemes. The app icon and the start screen keep the SproutCrew colors.</p>
+    <Section title="Appearance" value={MODES.find((m) => m.id === theme)?.label ?? "Match this Mac"} open>
+      <p className="muted">Alabaster &amp; Rose in light and dark, tuned for long reading and review sessions. The app icon and start screen keep the SproutCrew mark.</p>
       <h3 id="mode-label">Mode</h3>
       <div className="seg" role="radiogroup" aria-labelledby="mode-label" onKeyDown={radioKeys}>
         {MODES.map((m) => (
           <button key={m.id} role="radio" aria-checked={theme === m.id} tabIndex={theme === m.id ? 0 : -1} onClick={() => { applyTheme(m.id); setTheme(m.id); }}>{m.label}</button>
-        ))}
-      </div>
-      <h3 id="scheme-label">Scheme</h3>
-      <div className="schemes" role="radiogroup" aria-labelledby="scheme-label" onKeyDown={radioKeys}>
-        {SCHEMES.map((c) => (
-          <button key={c.id} role="radio" aria-checked={scheme === c.id} tabIndex={scheme === c.id ? 0 : -1} className="scheme" onClick={() => { applyScheme(c.id); setScheme(c.id); }}>
-            <span className="scheme-swatches" aria-hidden="true">{c.swatches.map((hex, i) => <span key={i} style={{ background: hex }} />)}</span>
-            <strong>{c.name}{c.id === DEFAULT_SCHEME && <span className="muted"> default</span>}</strong>
-            <span className="muted">{c.blurb}</span>
-          </button>
         ))}
       </div>
     </Section>
@@ -271,6 +340,7 @@ function Appearance() {
 export default function Settings({ busy, guard, presenting, setPresenting, onBack }: { busy: string; guard: (f: () => Promise<unknown>) => Promise<void>; presenting: boolean; setPresenting: (b: boolean) => void; onBack: () => void }) {
   const [built, setBuilt] = useState<number | null>(null);
   const [version, setVersion] = useState("");
+  const [legal, setLegal] = useState<LegalView | null>(null);
   useEffect(() => { api.call<Info>("app_info").then((i) => { setBuilt(i.built_at ?? null); setVersion(i.version ?? ""); }).catch(() => undefined); }, []);
   return (
     <div className="page-body settings-page">
@@ -278,10 +348,10 @@ export default function Settings({ busy, guard, presenting, setPresenting, onBac
       <div className="page-sections"><div>
       <Appearance />
       <Routes />
+      <Plans />
       <Preflight busy={busy} guard={guard} />
       <Notifications />
       <RunningCode />
-      <GoogleDocs />
       <Section title="Privacy while recording" value={presenting ? "on · personal details hidden" : "off"}>
         <p className="muted">Hide your email address, home folder, your name and text that looks like a secret key from the app display. Stored data stays unchanged.</p>
         <div className="toggle-row">
@@ -289,21 +359,25 @@ export default function Settings({ busy, guard, presenting, setPresenting, onBac
           <span>Hide personal details while I record</span>
         </div>
       </Section>
-      <Section title="About SproutCrew" value={version || "this Mac"}>
-          <p className="muted">SproutCrew is free and runs on this Mac. Project files and results are stored on this Mac. The selected API service receives the context needed for each request; OpenRouter also sends it to its inference provider.</p>
+      <ProductAnalytics />
+      <Section title="About, legal & help" value={version || "this Mac"} open>
+          <p className="muted">SproutCrew is free and runs on this Mac. You use it entirely at your own risk, with no support obligation; bugs may be reported and are fixed on an as-possible basis. Project files and results stay on this Mac, while the selected AI service receives the context needed for each request.</p>
           <p>{pitch}</p>
-          <p className="muted">API keys only in this build. Source fencing reduces steering risk; it does not guarantee model immunity. Token-only limits do not cap provider bills.</p>
-          <p className="muted">SproutCrew does not update itself. Download new versions from sproutcrew.app.</p>
           <div className="actions about-links">
-            {([["privacy", "Privacy"], ["terms", "Terms"], ["home", "Website"], ["contact", "Email hello@sproutcrew.app"], ["licenses", "Open-source licenses"]] as const).map(([id, label]) => (
-              <button key={id} className="ghost" onClick={() => void api.call("open_link", { link: id }).catch(() => undefined)}>{label}</button>
-            ))}
+            <button onClick={() => setLegal("terms")}>Read Terms</button>
+            <button onClick={() => setLegal("privacy")}>Read Privacy Policy</button>
+            <button onClick={() => setLegal("faq")}>FAQs &amp; Help</button>
+            <button className="ghost" onClick={() => void api.call("open_link", { link: "licenses" }).catch(() => undefined)}>Open-source licenses</button>
+            <button className="ghost" onClick={() => void api.call("open_link", { link: "home" }).catch(() => undefined)}>Website ↗</button>
+            <button className="ghost" onClick={() => void api.call("open_link", { link: "contact" }).catch(() => undefined)}>Report a bug (email) ↗</button>
           </div>
+          <p className="muted">Steps run on an API key, or on your own Claude Code or Codex for a Claude or ChatGPT plan. Source fencing reduces steering risk; it does not guarantee model immunity. Token-only limits do not cap provider bills. SproutCrew does not update itself; download new versions from sproutcrew.app.</p>
           <BugLog />
-          <p className="muted">Word files use docx-rs and PowerPoint decks use PptxGenJS. PDFs use the bundled Typst helper. Conversion runs locally; the licenses and notices are in Open-source licenses.</p>
+          <p className="muted">Word files use docx-rs, Excel workbooks use rust_xlsxwriter, PowerPoint decks use PptxGenJS, charts use resvg, and PDFs use the bundled Typst helper. Conversion runs locally; licenses and notices are in Open-source licenses.</p>
       </Section>
       </div></div>
       <p className="muted about">SproutCrew{version ? ` ${version}` : ""}, built by Nitish Prasad.{built ? ` This copy was built on ${new Date(built * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.` : ""}</p>
+      {legal && <LegalDialog kind={legal} onClose={() => setLegal(null)} />}
     </div>
   );
 }

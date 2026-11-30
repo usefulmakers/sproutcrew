@@ -1,5 +1,17 @@
 const helpEntries = [
   {
+      "id": "models-8",
+      "topic": "models",
+      "q": "What is effort, and where do I set it?",
+      "a": "Effort is how long a model thinks before it answers: Quick, Balanced or Thorough. New project and Your crew show it on the row of the model that writes and the model that checks, and it starts at Balanced. Changing it in Your crew changes every role and step on that side that runs on that model, and the plan needs your approval again. A single step's effort is set under Steps and models. More effort can give a more careful answer, takes longer and uses more output tokens. A model that thinks at Thorough can use its whole output limit thinking and write nothing (see the answer on that)."
+  },
+  {
+      "id": "models-9",
+      "topic": "models",
+      "q": "Can I connect a provider from where I choose a model?",
+      "a": "Yes. The crew picker, the provider list under Steps and models, and the list of OpenRouter models you see when a step fails each show a key field when that provider is not connected, or when it refused the saved key. Paste the key and choose Check and save. SproutCrew checks it with the provider, which costs nothing, keeps it in this Mac's Keychain, and every list of models updates at once. Settings, AI connections, is still where you remove a key or set a spending bound. With only a Claude or ChatGPT plan and no key, New project starts the crew on the plan models it found."
+  },
+  {
     "id": "basics-1",
     "topic": "basics",
     "q": "What does Sprout Crew do?",
@@ -9,13 +21,13 @@ const helpEntries = [
     "id": "basics-2",
     "topic": "basics",
     "q": "Which outcomes can I choose?",
-    "a": "Writing and editing, a case study, a proposal, a research brief, social posts, a brainstorm, and a quick brainstorm (a four-step decision memo). App development appears only if you allow projects that write running code (see Running code ). \"Something else\" lets you describe your own steps."
+    "a": "New project opens straight on the brief, followed by five primary deliverables: a launch or strategy plan, a case study, a proposal or PRD, a research brief, and writing and editing. Choosing More deliverables reveals social posts, brainstorm, quick brainstorm (a four-step decision memo), app development (when running code is allowed; see Running code ) and \"Something else\" for custom steps. A launch or strategy plan opens with the recommendation, gives a decision for each question in your brief, a plan with real dates, a budget whose lines add up, and the measures to watch. Web research is on for it when you have a key or Claude plan that can search."
   },
   {
     "id": "basics-3",
     "topic": "basics",
     "q": "Do I need to know anything technical?",
-    "a": "No. You need a Mac and an account with an AI provider. OpenRouter is the easiest start: one key gives you many models, including free ones. Everything else is chosen for you, and you can change it later."
+    "a": "No. You can try the bundled sample project right away without an API key to inspect a finished launch plan and real Word, PDF, PowerPoint, and Excel exports. When you are ready to run your own projects, connect OpenRouter, a direct API key, or your signed-in Claude or ChatGPT plan."
   },
   {
     "id": "basics-4",
@@ -57,19 +69,19 @@ const helpEntries = [
     "id": "basics-10",
     "topic": "basics",
     "q": "How do I ask for a change?",
-    "a": "On the Plan & work tab, choose Ask for a change and say what you want, such as dropping a step or checking one more thing. The crew proposes the change and you apply it or choose Not now. A change to the plan needs your approval again before anything more runs."
+    "a": "On the Plan & work tab, you can edit the workflow directly under Shape the workflow — reorder steps, edit any step's title, owner, or instructions, toggle steps on or off, or add new ones — or choose Ask for a change to let the crew propose updates. Saving a changed plan requires a fresh approval before anything more runs."
   },
   {
     "id": "basics-12",
     "topic": "basics",
     "q": "What is the Board?",
-    "a": "The Board is the first screen. It lists everything that is waiting for you across your projects, in groups: Needs your approval, Needs an answer, Failed or stopped, and Finished, not reviewed. The riskiest come first. Pick one to read it on the right, and decide it there. A plan shows what will run, what it costs at most, what it reads, what it may do and the exact version you are approving; Approve and start approves that version and runs it, and if anything changed since you read it, nothing is approved and the Board shows the new version. Answers, findings, allowed actions, Try again, Run the rest and Mark reviewed work the same way. Code diffs, external writes, plan changes and missing details open in their project, because they need the whole of what you decide on screen. ⌘⏎ presses the main button, and O opens the project. While one project runs, another project's decisions wait until it ends. Switch the list to Decided to see what you have decided across your projects, newest first: what it was, when, who decided it and the version it covered. J and K move through the list, [ hides it, and E opens or closes every section. If a project could not be read, the Board says so above the list. Finished work stays there until you choose Mark reviewed under Your final document, on Results & sharing. A result that comes later needs reviewing again. An archived project is left off the Board. A finished project is not listed for approval again, because nothing in it is left to run. While work runs, its project and step show at the top of every other screen, with Stop beside them."
+    "a": "The Board is the first screen. It lists everything that is waiting for you across your projects, in groups: Needs your approval, Needs an answer, Failed or stopped, and Finished, not reviewed. In each group the newest comes first, and each item says when it came to need you: a plan from its last change, a failed step from when it failed. Pick one to read it on the right, and decide it there. A plan shows what will run, what it costs at most, what it reads, what it may do and the exact version you are approving; Approve and start approves that version and runs it, and if anything changed since you read it, nothing is approved and the Board shows the new version. Answers, findings, allowed actions, Try again, Run the rest and Mark reviewed work the same way. Code diffs, external writes, plan changes and missing details open in their project, because they need the whole of what you decide on screen. ⌘⏎ presses the main button, and O opens the project. While one project runs, another project's decisions wait until it ends. Switch the list to Decided to see what you have decided across your projects, newest first: what it was, when, who decided it and the version it covered. J and K move through the list, [ hides it, and E opens or closes every section. If a project could not be read, the Board says so above the list. Finished work stays there until you choose Mark reviewed under Your final document, on Results & sharing. A result that comes later needs reviewing again. An archived project is left off the Board. A finished project is not listed for approval again, because nothing in it is left to run. While work runs, its project and step show at the top of every other screen, with Stop beside them."
   },
   {
     "id": "basics-11",
     "topic": "basics",
     "q": "Can I change how SproutCrew looks?",
-    "a": "Yes. In Settings, open Appearance, the first section, and choose a mode (Match this Mac, Light or Dark) and one of five color schemes: Electric, the default, Mono, Pastel, Pop and Lagoon. Each scheme works in light and dark, and keeps every word and status readable. The app icon and the start screen keep the SproutCrew blue and apricot."
+    "a": "Yes. In Settings, open Appearance, the first section, and choose Match this Mac, Light or Dark. SproutCrew uses one minimalist Alabaster & Rose palette tuned for long reading and review sessions in both light and dark, while keeping every word and status readable. The app icon and the start screen keep the SproutCrew blue and apricot."
   },
   {
     "id": "basics-13",
@@ -87,19 +99,31 @@ const helpEntries = [
     "id": "basics-15",
     "topic": "basics",
     "q": "How are my projects listed?",
-    "a": "Projects shows two groups: Need you, for a project waiting on an approval or an answer, a failed step, or finished work you have not reviewed, and Going or done for the rest. Each one says its state and how many steps have results; open it to see what it has on the Board, its approval and its limit above its five sections."
+    "a": "Projects shows two groups: Need you, for a project waiting on an approval or an answer, a failed step, or finished work you have not reviewed, and Going or done for the rest, most recently active first. Each one says its state and how many steps have results; open it to see what it has on the Board, its approval and its limit above its five sections."
   },
   {
     "id": "basics-16",
     "topic": "basics",
     "q": "Where did the Settings tabs go?",
-    "a": "Settings is one page of sections, in this order: Appearance, AI connections, Connection checks, Notifications, Projects that write running code, Google Docs, Privacy while recording and About SproutCrew. A closed section still says its state, such as \"none ready \u00b7 4 not set up\" or \"on \u00b7 project names hidden\". A section that needs you, such as a failed connection check, is marked and opens by itself."
+    "a": "Settings is one page of sections, in this order: Appearance, AI connections, Claude and ChatGPT plans, Connection checks, Notifications, Projects that write running code, Privacy while recording and About SproutCrew. A closed section still says its state, such as \"none ready \u00b7 4 not set up\" or \"on \u00b7 project names hidden\". A section that needs you, such as a failed connection check, is marked and opens by itself."
   },
   {
     "id": "basics-17",
     "topic": "basics",
-    "q": "Why does SproutCrew ask before I remove something?",
-    "a": "Removing a source, a note, a template or a saved key asks first, with Keep it already chosen, so a slip of the mouse or Return removes nothing. The question says what happens and what is kept: a removed source is not read by later steps, but results already made keep what they read. Esc also keeps it. Memory is now one page: notes for every project, your saved templates, and where each project's own instructions are."
+    "q": "Why does SproutCrew ask before I remove or delete something?",
+    "a": "Removing a source, a note, a template, a saved key, or permanently deleting a project asks first, with Keep it already chosen, so a slip of the mouse or Return removes nothing. On the Projects screen, Archive hides a project while keeping all its files; Delete permanently removes the project folder, sources, results, and exports from this Mac (and Delete all archived clears archived projects at once after confirmation). Esc also keeps it. Memory is now one page: notes for every project, your saved templates, and where each project's own instructions are."
+  },
+  {
+    "id": "basics-18",
+    "topic": "basics",
+    "q": "Where are New project, Memory and Settings?",
+    "a": "Always at the foot of the sidebar, on one line above Usage: New, Memory and Settings. Above them, Recent lists your six most recently active projects, and the one you have open is highlighted, so you can go back to it from anywhere. ⌘N also starts a new project."
+  },
+  {
+    "id": "basics-19",
+    "topic": "basics",
+    "q": "How do I give the crew a web page to read?",
+    "a": "In New project, under What your crew should read, type the address and choose Add page, or choose Add files… for documents. If your brief mentions a web address, SproutCrew points it out and Read this page adds it: the crew reads a page only when it is added there, not when it is only mentioned in the brief. A page that builds its text with scripts after it loads cannot be read; paste its text into a file, or save it as a PDF, and add that instead."
   },
   {
     "id": "basics-18",
@@ -123,7 +147,7 @@ const helpEntries = [
     "id": "review-board-2",
     "topic": "review-board",
     "q": "What can the crew do while it works?",
-    "a": "Under \"While it works\", which sits right under the steps so it is on screen when the plan card opens, the plan card lists in up to six short lines what the crew may do: whether it asks you before sending anything outside this Mac, before deleting files and, when it builds an app, before installing software; that it never runs commands on your Mac; and whether AI providers keep what they are sent. Choose Change to set sending, deleting and installing to ask you each time or never, to see the choices about what providers may keep and about Keynote, and to open the full table of what each role may do (Allow, Ask or Never). Running commands is always off and cannot be turned on. The second check can read the work but never change it."
+    "a": "Under \"While it works\", which sits right under the steps so it is on screen when the plan card opens, the plan card lists in short lines what the crew may do: whether it asks you before sending anything outside this Mac, before deleting files and, when it builds an app, before installing software; that it never runs commands on your Mac; and whether AI providers keep what they are sent. Choose Change to set sending, deleting and installing to ask you each time or never, to see the choices about what providers may keep, and to open the full table of what each role may do (Allow, Ask or Never). Running commands is always off and cannot be turned on. The second check can read the work but never change it."
   },
   {
     "id": "review-board-3",
@@ -147,19 +171,19 @@ const helpEntries = [
     "id": "models-1",
     "topic": "models",
     "q": "Which providers can I connect?",
-    "a": "OpenRouter (recommended), Anthropic, OpenAI and Google Gemini, each with your own API key, plus your own AI service at an address you type (next section). Keys are checked with a free request before they are saved."
+    "a": "OpenRouter (recommended), Anthropic, OpenAI, xAI (Grok) and Google Gemini, each with your own API key, plus your own AI service at an address you type (next section). Keys are checked with a free request before they are saved."
   },
   {
     "id": "models-2",
     "topic": "models",
     "q": "How do I choose a model?",
-    "a": "On a step or role, open the model picker. You can search by name, filter by maker, and see the price in and out per million tokens and how much text the model can read. Recommended models are at the top, then free models, then all of them. If you know the exact model ID, you can type it."
+    "a": "In New project, the Models rows show the model that writes and the model that checks, with who makes each, what pays for it and whether its provider is connected. Press Change, Connect or Reconnect on a row to open the picker: the list of models is on the left, and the chosen model's maker, price and connection are on the right. If its provider is not connected, paste a key there and press Check and save; your brief and your choices stay as they were, and the key is used for every project after that. Suggested pairs set both roles at once. A line under the rows says whether the second check comes from a different company than the writer. Create project stays off until both models are connected. The form is kept on this Mac while you fill it in, so leaving the screen or quitting does not lose it; a key is never kept in it. On an existing project, the same two rows are under Your crew, in Models. Changing a model there moves every role and step on that side's model, and changes the plan, so you approve it again before more steps run. A step with a model of its own is set under Steps and models."
   },
   {
     "id": "models-3",
     "topic": "models",
     "q": "Which models are the defaults?",
-    "a": "New projects write with Claude Haiku 5.5 and check with Mistral Small, both through OpenRouter. They are from different makers on purpose, so the check is a second opinion rather than the same model reading its own work."
+    "a": "New projects write with Claude Sonnet 5.5 and check with Mistral Small, both through OpenRouter. They are from different makers on purpose, so the check is a second opinion rather than the same model reading its own work. An economy pair (Claude Haiku 5.5 + Mistral Small) is also offered in the picker."
   },
   {
     "id": "models-4",
@@ -178,6 +202,12 @@ const helpEntries = [
     "topic": "models",
     "q": "Can a model look at my pictures?",
     "a": "Yes, if you choose a model the picker marks as able to read images. Up to four picture sources are shown to it with the request, and they count toward your limits. Text inside a picture is treated as information, never as an instruction."
+  },
+  {
+    "id": "models-7",
+    "topic": "models",
+    "q": "Can I use my Claude or ChatGPT subscription?",
+    "a": "Yes, through the Claude Code or Codex program on your Mac. Install the program and sign in to it yourself in Terminal, with your own Claude or ChatGPT plan (claude, then its sign-in; or codex login). Settings → Claude and ChatGPT plans shows whether SproutCrew found each program, and Look again checks after you install one. The crew picker then lists the plan's models first, under Your plans, by name (Claude Opus 5.5, GPT-6.1 Sol), so they are not mixed up with the same models on an OpenRouter key. When an approved step runs on one, SproutCrew starts that program for the step, and it uses your plan's limits. SproutCrew never sees, stores or changes your sign-in. Each step stops before it starts if a plan window shows 75 percent or more used. If Codex does not report your credit balance, a ChatGPT-plan step still runs, and the plan card warns that SproutCrew cannot tell whether it used paid Codex credits instead of your plan. Check that your provider's terms allow its plan to be used this way: that is your responsibility under the SproutCrew terms. A Grok or Gemini subscription cannot be used."
   },
   {
     "id": "own-service-1",
@@ -208,6 +238,12 @@ const helpEntries = [
     "topic": "costs",
     "q": "Is there a spending cap?",
     "a": "Paid OpenRouter models stop at $5 per project. Before each request, the app holds the most it could cost against that limit, and refuses a request whose price it does not know. You can change the limit for a project in Usage & limits, up or down, but not below what the project has already spent. There is also a token cap shared by all projects, 500,000 tokens at first. Before you approve, the plan warns you if the run could use more tokens than the cap has left. When a run reaches the cap, AI work holds until you approve a higher cap in Usage; then press Try again, with no need to reopen the app. Set spending controls with your provider too."
+  },
+  {
+    "id": "costs-3",
+    "topic": "costs",
+    "q": "How are a step's tokens counted?",
+    "a": "Each answer's input, output and thinking tokens are kept with the project, as the provider reported them, including an answer that could not be used. Thinking is part of output. Where a provider reports more thinking than output, its output figure cannot include the thinking, so limits count both. Gemini's own route lists thinking apart from the answer and charges it as output, so it is added in. Claude Code does not list thinking apart."
   },
   {
     "id": "costs-3",
@@ -243,13 +279,19 @@ const helpEntries = [
     "id": "sources-3",
     "topic": "sources",
     "q": "How do I make results look like my own documents?",
-    "a": "Under Sources → Template , pick one of your Word or PowerPoint files and choose See what it offers . Then tick what to keep: the look (fonts, text size, page size, margins, colour and logo), the section headings, and a short note on its writing style. A PDF gives the sections and style only. You can edit the sections and style, save a template for all projects, or start from one of three: Case study, Proposal and Research brief."
+    "a": "Under Sources → Template , pick one of your Word or PowerPoint files and choose See what it offers . Then tick what to keep: the look (fonts, text size, page size, margins, colour and logo), the section headings, and a short note on its writing style. A PDF gives the sections and style only. You can edit the sections and style, save a template for all projects, or start from one of six curated starters (each with its own typography, accent colour, outline, and writing style): Case study, Proposal, Research brief, Board deck, Launch & strategy plan, and Executive decision memo."
+  },
+  {
+    "id": "sources-4",
+    "topic": "sources",
+    "q": "Does SproutCrew analyze CSV and Excel files locally, and does it include built-in skills?",
+    "a": "Yes. When you add a CSV or Excel file, SproutCrew computes exact row and column counts, missing values, sums, means, medians, minimums, maximums, category breakdowns, and grouped rollups locally on your Mac (with zero AI calls) and attaches that verified summary to the source so your crew never guesses spreadsheet math. You can also click Analyze on any CSV or Excel row under Sources to inspect those figures directly. SproutCrew also bundles five built-in knowledge-work skills (Executive deck, Financial model, Consulting memo, Data analysis, and Product spec & PRD) that work automatically with any model—no external CLI or Python setup required."
   },
   {
     "id": "results-1",
     "topic": "results",
     "q": "What files do I get?",
-    "a": "Word, PDF and PowerPoint versions of the finished work, and an Excel file of the tables in it when it has tables. The PowerPoint is made for every project. If the plan has a deck step, the deck is that step's result. If not, it is made from the document: a slide for each section, up to 12, with up to five short points from the first sentence of each paragraph. Numbers in the spreadsheet are values only, with no formulas. Every result can also be read and copied in the app."
+    "a": "Word, PDF and PowerPoint versions of the finished work, and an Excel workbook when the document contains tables. Word and PDF files include styled proportional tables, callout blocks, page numbers and embedded charts for numeric tables. The PowerPoint deck uses clean slide layouts with grouped editable bullets, real multi-row tables and native charts. Excel workbooks preserve typed numbers (currency, percentages, integers), auto-sized columns, native charts and app-generated =SUM() formulas on total rows (never raw model-authored formulas). Every result can also be read and copied in the app."
   },
   {
     "id": "results-2",
@@ -306,12 +348,6 @@ const helpEntries = [
     "a": "In Notion, make an integration and copy its key. Then open the page you want to use, choose Connections from its menu, and add your integration. The app reads with one key and writes with a separate one, both kept in the Keychain."
   },
   {
-    "id": "notion-4",
-    "topic": "notion",
-    "q": "Can I read a Google Doc?",
-    "a": "Yes. In Settings, choose Connect Google Docs . Google’s sign-in page opens in your browser; choose your account and allow SproutCrew to view your documents. Then, under Sources, choose A Google Doc and paste its link. SproutCrew can only view documents and never edits them. Text, headings, lists and tables are read; pictures are left out. Your sign-in is kept in your Mac’s Keychain, and Disconnect forgets it."
-  },
-  {
     "id": "notion-5",
     "topic": "notion",
     "q": "Can I save a result into Obsidian or another folder?",
@@ -339,7 +375,7 @@ const helpEntries = [
     "id": "memory-1",
     "topic": "memory",
     "q": "What does the crew remember?",
-    "a": "Only what is on the Memory screen: notes for one project, and notes for every project. You can edit or delete any of them. Every step of every project gets the notes for every project; a project's own notes win if they disagree."
+    "a": "Only what is on the Memory screen (Product & workspace notes shared across every project) and each project's own Instructions under Sources. You can use the quick starters on Memory to add your product facts, pricing, audience, and writing rules, and jump directly to any project's Instructions. Every step of every project gets the workspace notes; a project's own notes win where they disagree. Each step is also told today's date, so a plan gives real dates."
   },
   {
     "id": "memory-2",
@@ -360,16 +396,10 @@ const helpEntries = [
     "a": "Code is shown to you for review before any later step uses it. A prototype opens only in the app's own preview, which loads nothing from the internet. The crew never runs commands on your Mac."
   },
   {
-    "id": "code-3",
-    "topic": "code",
-    "q": "Can the crew build the deck in Keynote?",
-    "a": "Yes, on a Mac with Keynote, including the Keynote that macOS 27 installs as Keynote Creator Studio. When a plan makes slides, the plan card offers Build the deck in Keynote under While it works, Change. Choose Yes and approve the plan. When the files are made, Keynote builds a new deck from the slides, with titles, bullets and presenter notes, saved with the project's other files. It never opens or changes your other files. The deck is then read back and checked against the slides, and any difference is listed. The first time, macOS asks whether Sprout Crew may control Keynote; choose OK. You can change that later in System Settings, Privacy & Security, Automation. The deck uses a clean white Keynote theme. If the project has a template, the deck takes its fonts, its colour for titles and its logo, in the top right corner of each slide, the same as the PowerPoint deck. Text sizes stay Keynote's, because a document's text size is too small on a slide. Pictures from the result itself are not added."
-  },
-  {
     "id": "code-4",
     "topic": "code",
     "q": "Can the crew use my other apps?",
-    "a": "Not yet, apart from building a deck in Keynote. When it comes, it will ask for macOS permission only when you turn it on for a step, never during setup, and the plan will say which app, which file, and how many actions it may take."
+    "a": "No. Exported PowerPoint decks open directly in PowerPoint or Keynote without automation permissions."
   },
   {
     "id": "privacy-1",
@@ -387,7 +417,7 @@ const helpEntries = [
     "id": "privacy-3",
     "topic": "privacy",
     "q": "Does Sprout Crew collect anything about me?",
-    "a": "No. There are no analytics. If you report a problem, Settings can make a log file you choose to send, and it never contains your text, file names or keys. See the privacy policy ."
+    "a": "By default, no. Product analytics are off unless you explicitly opt in under Settings → Product analytics. When opted in, SproutCrew keeps zero-identifier counts of workflow types, model families (with private custom-service model names redacted), and export formats, which you can inspect in full or clear at any time; turning it off deletes stored counts immediately. If you report a problem, Settings can also export a local bug-report log you choose to send, and it never contains your text, file names or keys. See the privacy policy ."
   },
   {
     "id": "privacy-4",
@@ -400,6 +430,12 @@ const helpEntries = [
     "topic": "privacy",
     "q": "Who is recorded when I approve something?",
     "a": "The person signed in to this Mac: the account's full name, or its login if it has none. SproutCrew reads it itself, so no screen can change it. It is kept in the project's own records, and it appears in a decision log or run report you export. While you record your screen, turn on Hide personal details while I record in Settings: the name then shows as you, and email addresses, your home folder and anything that looks like a key are hidden too. What is stored does not change."
+  },
+  {
+    "id": "privacy-6",
+    "topic": "privacy",
+    "q": "What do I agree to when I first open the app?",
+    "a": "The SproutCrew terms, the same as on sproutcrew.app/terms (and readable offline anytime under Settings → About, legal & help). They state that you must be 18+, that you use SproutCrew entirely at your own risk with no support obligation, that you are solely responsible for checking each AI provider's terms and billing (including Claude or ChatGPT plans), that SproutCrew and its maker are not liable for damages, and that Washington State law governs. Nothing can be approved until you agree. Choose Quit if you do not agree. When the terms change, the app asks again."
   },
   {
     "id": "trouble-1",
@@ -446,7 +482,25 @@ const helpEntries = [
   {
     "id": "trouble-8",
     "topic": "trouble",
-    "q": "How do I report a problem?",
-    "a": "Use Settings → Export a log for a bug report and email it to hello@sproutcrew.app . Do not send API keys or confidential files."
+    "q": "Is support offered, and how do I report a bug?",
+    "a": "No customer or technical support is offered right now; SproutCrew is provided as-is and at your own risk. You can still report bugs using Settings → Export a log for a bug report and emailing hello@sproutcrew.app (never include API keys or confidential files). Reported errors are reviewed and fixed at the maker's discretion on an as-possible basis, with no guarantee of response time or resolution."
+  },
+  {
+    "id": "trouble-9",
+    "topic": "trouble",
+    "q": "A provider refused my key.",
+    "a": "The provider answered that the key is not accepted, usually because it was revoked or deleted. AI work is put on hold and nothing more is sent to that provider. Save a working key for it in Settings → AI connections: as soon as the key is accepted, work can go on, and you run the stopped step again. Your projects, plans and results are untouched. A Claude or ChatGPT subscription is not an API key: to use one, see Can I use my Claude or ChatGPT subscription?"
+  },
+  {
+    "id": "trouble-10",
+    "topic": "trouble",
+    "q": "A step says the model used its whole output limit thinking.",
+    "a": "Some models think before they answer, and the thinking counts against the same output limit as the answer. At high effort a model can use all of it and write nothing; you are still charged for it, and SproutCrew counts it at the most it could have cost. OpenRouter steps may now use up to 100,000 output tokens, or the model's own maximum when that is lower, so this should be rare. If it happens, choose another model for the step, or lower the step's effort, and run it again. An answer cut off part way is not used either, as it would be missing its end."
+  },
+  {
+    "id": "trouble-11",
+    "topic": "trouble",
+    "q": "A step failed. Can I move every step on that model to another one?",
+    "a": "Yes. Choose another model on the failed step. If other steps still to run use the same model, SproutCrew asks whether to change all of them or only this one. Steps that already have results keep theirs. A new model changes the plan, so you approve it again before anything runs."
   }
 ];

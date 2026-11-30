@@ -1,16 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, Exported, Post, WriteItem } from "./api";
+import { api, Exported, WriteItem } from "./api";
 import { AppBox, ContinueBox } from "./Continue";
 import FinalFiles from "./FinalFiles";
 import { Dest, destOrder } from "./handoff";
 import { guessStep } from "./steps";
 import { lookLine } from "./Template";
 import Gate from "./Gate";
-import { Chip, Ctx, Empty, PillState, StatusPill, text, radioKeys, Section } from "./ui";
-
-const PILL: Record<Post["status"], PillState> = { draft: "approval", approved: "queued", needs_check: "approval", sent: "done", failed: "failed", cancelled: "cancelled" };
-const PILL_NOTE: Record<Post["status"], string> = { draft: "A draft: it needs your approval", approved: "Approved, waiting for its time", needs_check: "A send was cut off: check the destination", sent: "Sent", failed: "The send failed", cancelled: "Cancelled" };
-const when = (t: number) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+import { Chip, Ctx, PillState, StatusPill, text, radioKeys, Section } from "./ui";
 
 /** One click for everything: the final document, each step's result, the sources, and the code. */
 function ExportBox({ ctx }: { ctx: Ctx }) {
@@ -78,83 +74,6 @@ function ExportBox({ ctx }: { ctx: Ctx }) {
         </div>
       )}
     </section>
-  );
-}
-
-function Outbox({ ctx }: { ctx: Ctx }) {
-  const posts = ctx.s.outbox ?? [];
-  const [body, setBody] = useState("");
-  const [at, setAt] = useState("");
-  const [err, setErr] = useState("");
-  const steps = (ctx.s.plan?.stages ?? []).filter((st) => ctx.s.artifacts.some((a) => a.name === st.id));
-  const [from, setFrom] = useState(guessStep(steps, ["queue"]));
-  const [first, setFirst] = useState("");
-  const [days, setDays] = useState("1");
-  const [review, setReview] = useState<Post | null>(null);
-  const [made, setMade] = useState<{ created: { id: string; title: string }[]; skipped: { title: string; reason: string }[] } | null>(null);
-  const act = (cmd: string, args: Record<string, unknown>) =>
-    ctx.guard(async () => { try { await api.call(cmd, args); setErr(""); } catch (e) { setErr(text(e)); throw e; } });
-  return (
-    <>
-      {steps.length > 0 && (
-        <div className="drawer">
-          <p className="muted">Turn the posts a step wrote into drafts, one for each post, a day apart or as you choose. A draft is only a draft: you approve each one below before anything is sent.</p>
-          <div className="actions tight">
-            <select aria-label="The step that has the posts" value={from} onChange={(e) => setFrom(e.target.value)}>
-              <option value="">Choose the step</option>
-              {steps.map((st) => <option key={st.id} value={st.id}>{st.title}</option>)}
-            </select>
-            <input type="datetime-local" aria-label="When the first post goes" value={first} onChange={(e) => setFirst(e.target.value)} />
-            <label className="inline">every <input type="number" min="0" max="365" value={days} onChange={(e) => setDays(e.target.value)} style={{ width: 64 }} /> days</label>
-            <button disabled={!from || !first || !!ctx.busy} onClick={() => ctx.guard(async () => {
-              try {
-                setMade(await api.call("queue_to_drafts", { stage: from, start: Math.floor(new Date(first).getTime() / 1000), spacing: Math.round(Number(days) * 86400) }));
-                setErr("");
-              } catch (e) { setMade(null); setErr(text(e)); throw e; }
-            })}>Make drafts</button>
-          </div>
-          {made && (
-            <p className="muted" role="status">
-              {made.created.length} {made.created.length === 1 ? "draft" : "drafts"} made.
-              {made.skipped.length > 0 && ` Left out: ${made.skipped.map((s) => `${s.title} (${s.reason})`).join("; ")}.`}
-            </p>
-          )}
-        </div>
-      )}
-      <p className="muted lead">Posts go to a stand-in destination that writes to a file in this project; no social network receives them. Each post needs your approval of its exact text and time.</p>
-      <label>Text
-        <textarea rows={2} maxLength={280} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Up to 280 characters" />
-      </label>
-      <label>Send on
-        <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
-      </label>
-      <div className="actions">
-        <button disabled={!body.trim() || !at || !!ctx.busy} onClick={() => act("outbox_draft", { text: body, at: Math.floor(new Date(at).getTime() / 1000) }).then(() => setBody(""))}>Save as a draft</button>
-        <button className="ghost" disabled={!!ctx.busy} onClick={() => act("outbox_send_due", {})}>Send what is approved and due</button>
-      </div>
-      {err && <p className="field-error" role="alert">{err}</p>}
-      {review && (
-        <Gate title="Approve this post?" approveLabel="Approve post" rejectLabel="Not yet" busy={!!ctx.busy}
-          what={<p>This post will be written to the stand-in file in this project on {when(review.scheduled_at)}; no social network receives it. Approve the exact text below.</p>}
-          payload={review.text}
-          onReject={() => setReview(null)}
-          onApprove={() => { const id = review.id; setReview(null); void act("outbox_approve", { project: ctx.s.name, id }); }} />
-      )}
-      {posts.length === 0 && <Empty>No posts yet.</Empty>}
-      {posts.map((p) => (
-        <div className="post" key={p.id}>
-          <div>
-            <p>{p.text}</p>
-            <p className="muted">{when(p.scheduled_at)}{p.receipt ? `, receipt ${p.receipt.remote_id}` : ""}</p>
-          </div>
-          <StatusPill state={PILL[p.status]} title={PILL_NOTE[p.status]} />
-          <div className="row-actions">
-            {p.status === "draft" && <button className="primary" onClick={() => setReview(p)}>Review and approve</button>}
-            {(p.status === "draft" || p.status === "approved") && <button className="ghost" onClick={() => act("outbox_cancel", { id: p.id })}>Cancel post</button>}
-          </div>
-        </div>
-      ))}
-    </>
   );
 }
 
@@ -235,8 +154,8 @@ function WriteList({ ctx }: { ctx: Ctx }) {
   );
 }
 
-type ClientMade = { folder: string; files: { kind: "word" | "pdf" | "deck" | "sheet" | "keynote"; path: string }[]; notes: string[] };
-const KIND: Record<string, string> = { word: "Word document", pdf: "PDF", deck: "PowerPoint deck", sheet: "Excel workbook (the tables, as values)", keynote: "Keynote deck" };
+type ClientMade = { folder: string; files: { kind: "word" | "pdf" | "deck" | "sheet"; path: string }[]; notes: string[] };
+const KIND: Record<string, string> = { word: "Word document", pdf: "PDF", deck: "PowerPoint deck", sheet: "Excel workbook" };
 
 /** The document and the deck for the client, made from two steps' results. */
 /** One line on the template the files follow, with where to change it. */
@@ -323,7 +242,7 @@ function ClientForm({ ctx }: { ctx: Ctx }) {
           <p className="muted path">{out.folder}</p>
           {out.files.map((f) => (
             <div className="file-line" key={f.path}>
-              <span className="type-tile" aria-hidden="true">{f.kind === "word" ? "Doc" : f.kind === "pdf" ? "PDF" : f.kind === "sheet" ? "Xls" : f.kind === "keynote" ? "Key" : "Ppt"}</span>
+              <span className="type-tile" aria-hidden="true">{f.kind === "word" ? "Doc" : f.kind === "pdf" ? "PDF" : f.kind === "sheet" ? "Xls" : "Ppt"}</span>
               <span className="material-main"><strong>{KIND[f.kind]}</strong><span className="muted path">{f.path.split("/").pop()}</span></span>
               <button className="ghost" onClick={() => api.call("reveal_export", { path: f.path }).catch((e) => setErr(text(e)))}>Show in Finder</button>
             </div>
@@ -409,10 +328,9 @@ function GithubForm({ ctx }: { ctx: Ctx }) {
 const DESTS: { id: Dest; name: string; line: string; mark: string }[] = [
   { id: "app", name: "Your app", line: "Open it and see its files", mark: "App" },
   { id: "next", name: "Continue in a new project", line: "Use these results in another use case", mark: "Next" },
-  { id: "client", name: "Documents & slides", line: "Word, PDF, and PowerPoint", mark: "Doc" },
+  { id: "client", name: "Documents & slides", line: "Word, PDF, PowerPoint, and Excel", mark: "Doc" },
   { id: "notion", name: "Notion", line: "A new page, or add to one", mark: "No" },
   { id: "github", name: "GitHub", line: "Code on a new branch", mark: "Gi" },
-  { id: "posts", name: "Post drafts", line: "Drafts kept on this Mac", mark: "Post" },
 ];
 
 export default function ShareTab({ ctx }: { ctx: Ctx }) {
@@ -450,7 +368,6 @@ export default function ShareTab({ ctx }: { ctx: Ctx }) {
         {dest === "client" && <ClientForm ctx={ctx} />}
         {dest === "notion" && <NotionForm ctx={ctx} />}
         {dest === "github" && <GithubForm ctx={ctx} />}
-        {dest === "posts" && <Outbox ctx={ctx} />}
         </div>
       </Section>
       <WriteList ctx={ctx} />

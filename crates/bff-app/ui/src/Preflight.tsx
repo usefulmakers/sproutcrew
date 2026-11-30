@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { useModelName } from "./ModelPicker";
+import { useModelName } from "./CrewPicker";
 import { money } from "./models";
 
 /** What a plan would ask of the providers before it is approved. Dollar figures are null when unknown. */
@@ -16,6 +16,8 @@ export type Estimate = {
   estimated_tokens: number;
   tokens_left: number | null;
   tokens_short: boolean;
+  /** Steps on a ChatGPT plan through Codex. Optional so an older estimate still reads. */
+  chatgpt_plan_steps?: number;
   /** Set when the model prices could not be loaded, which is why the cost is unknown. */
   prices_error?: string | null;
 };
@@ -48,6 +50,13 @@ export function tokenCapWarning(e: Estimate): string | null {
   return `This plan could use about ${n(e.estimated_tokens)} tokens, and ${n(e.tokens_left)} ${e.tokens_left === 1 ? "is" : "are"} left under the API token cap shared by all projects. It may stop part way. Approve a higher cap in Usage before you start.`;
 }
 
+/** The warning for steps on a ChatGPT plan: Codex may not report its credit balance, and the step runs anyway. */
+export function creditWarning(e: Estimate): string | null {
+  const n = e.chatgpt_plan_steps ?? 0;
+  if (!n) return null;
+  return `${n === 1 ? "One step runs" : `${n} steps run`} on your ChatGPT plan through Codex. SproutCrew checks your Codex credit balance first. If Codex does not report it, the step still runs, and SproutCrew cannot tell whether it used paid Codex credits instead of your plan.`;
+}
+
 function ModelCount({ id, n }: { id: string; n: number }) {
   return <li>{useModelName(id)} <span className="muted">· {n} step{n === 1 ? "" : "s"}</span></li>;
 }
@@ -68,6 +77,7 @@ export default function Preflight({ e, compact }: { e: Estimate | null; compact?
         </p>
       )}
       {tokenCapWarning(e) && <p className="notice warn" role="alert">{tokenCapWarning(e)}</p>}
+      {creditWarning(e) && <p className="notice warn">{creditWarning(e)}</p>}
       {e.free_requests > 0 && !e.free_short && e.free_remaining === null && (
         <p className="muted">{e.free_requests} steps use OpenRouter's free allowance (50 requests a day, or 1,000 with $10 of credit). How much is left today could not be checked.</p>
       )}

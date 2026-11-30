@@ -19,6 +19,7 @@ export type Catalog = {
 
 /** The app's own default models, named before OpenRouter's list has loaded or when it cannot. Matches `catalog.rs`. */
 const DEFAULT_NAMES: Record<string, string> = {
+  "anthropic/claude-sonnet-5.5": "Anthropic: Claude Sonnet 5.5",
   "anthropic/claude-haiku-5.5": "Anthropic: Claude Haiku 5.5",
   "mistralai/mistral-small-2603": "Mistral: Mistral Small",
   "openai/gpt-6.1-terra": "OpenAI: GPT-6.1 Terra",

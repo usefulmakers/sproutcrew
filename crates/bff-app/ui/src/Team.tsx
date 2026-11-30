@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { Added, api, Assignment, Plan, Stage, UseCase } from "./api";
 import { Connectors, ToolsPanel } from "./Extras";
 import { AddedNote, AddMaterial, InjectionNotice, SourceList } from "./Files";
-import { Choice, DEFAULT_WRITING, ProviderPick } from "./Pick";
 import StepModels from "./StepModels";
+import { Choice, CrewModelPick, CrewRows, DEFAULT_WRITING, useCrewData } from "./CrewPicker";
+import { optionFor, Role } from "./crew";
+import { moveSide, setSideEffort, sideChoice } from "./modelChange";
 import TemplatePanel from "./Template";
 import { Ctx, Dialog, effort, provider, roleName, Section, text, Monogram, useConfirm } from "./ui";
 
@@ -147,7 +149,7 @@ function ReadyMade({ ctx }: { ctx: Ctx }) {
       <label>Use case
         <select value={kind} onChange={(e) => setKind(e.target.value)}>{cases.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
       </label>
-      <ProviderPick label="Writing side" value={author} onChange={setAuthor} />
+      <CrewModelPick label="Writing model" role="writes" value={author} onChange={setAuthor} />
       <div className="actions">
         <button disabled={!!ctx.busy || !author[1]} onClick={() => ctx.guard(async () => {
           try {
@@ -166,7 +168,7 @@ function AssignmentRow({ a, onChange, onRemove }: { a: Assignment; onChange: (a:
   return (
     <div className="team-row">
       <label>Role<input value={a.role} onChange={(e) => onChange({ ...a, role: e.target.value })} /></label>
-      <ProviderPick label="" value={[a.route, a.model, a.effort]} onChange={([route, model, eff]) => onChange({ ...a, route, model, effort: eff })} />
+      <CrewModelPick label="Model" role={a.role === "reviewer" ? "checks" : "writes"} value={[a.route, a.model, a.effort]} onChange={([route, model, eff]) => onChange({ ...a, route, model, effort: eff })} />
       <button className="ghost" onClick={onRemove} aria-label={`Remove ${a.role}`}>Remove</button>
     </div>
   );
@@ -197,7 +199,7 @@ function PlanEditor({ ctx, draft, setDraft }: { ctx: Ctx; draft: Plan; setDraft:
       {draft.team.map((a, i) => (
         <AssignmentRow key={i} a={a} onChange={(x) => setDraft({ ...draft, team: draft.team.map((y, j) => (j === i ? x : y)) })} onRemove={() => setDraft({ ...draft, team: draft.team.filter((_, j) => j !== i) })} />
       ))}
-      <button className="ghost" onClick={() => setDraft({ ...draft, team: [...draft.team, { role: `role${draft.team.length + 1}`, route: "R1", model: "gpt-6-luna", effort: "medium" }] })}>Add a role</button>
+      <button className="ghost" onClick={() => setDraft({ ...draft, team: [...draft.team, { role: `role${draft.team.length + 1}`, route: "R12", model: DEFAULT_WRITING, effort: "medium" }] })}>Add a role</button>
       <div className="actions">
         <button className="primary" disabled={!ctx.dirty || !!ctx.busy} onClick={() => ctx.guard(async () => {
           try { await api.call("save_plan", { plan: draft }); setErrors([]); } catch (e) { setErrors(Array.isArray(e) ? e.map(text) : [text(e)]); throw "The plan was not saved."; }
@@ -206,6 +208,35 @@ function PlanEditor({ ctx, draft, setDraft }: { ctx: Ctx; draft: Plan; setDraft:
       </div>
       {errors.length > 0 && <ul className="field-error" role="alert">{errors.map((e) => <li key={e}>{e}</li>)}</ul>}
     </div>
+  );
+}
+
+/** The model that writes and the model that checks, as rows with the crew picker (DESIGN_SPEC.md §10.2). A change
+ *  moves every role and step on that side's model, and is saved as a plan change, which ends the approval. */
+function SideModels({ ctx, plan }: { ctx: Ctx; plan: Plan }) {
+  const { data } = useCrewData();
+  const [err, setErr] = useState("");
+  const checking = (role: string) => (ctx.s.role_info?.[role]?.side ?? (role === "reviewer" ? "checking" : "writing")) === "checking";
+  const writing = (role: string) => !checking(role);
+  const writes = sideChoice(plan, writing);
+  const checks = sideChoice(plan, checking);
+  if (!data || !writes || !checks) return null;
+  const save = (next: { stages: Plan["stages"]; team: Plan["team"] }) => ctx.guard(async () => {
+    try { await api.call("save_plan", { plan: { ...plan, ...next } }); setErr(""); } catch (e) { setErr(Array.isArray(e) ? e.map(text).join(" ") : text(e)); throw "The plan was not saved."; }
+  });
+  const move = (p: { stages: Plan["stages"]; team: Plan["team"] }, role: Role, c: Choice) =>
+    moveSide(p, role === "writes" ? writing : checking, { route: (role === "writes" ? writes : checks)[0], model: (role === "writes" ? writes : checks)[1] }, { route: c[0], model: c[1] });
+  return (
+    <Section title="Models" value={`${optionFor(data.options, writes[0], writes[1]).name} writes, ${optionFor(data.options, checks[0], checks[1]).name} checks`} open>
+      <CrewRows data={data} writes={writes} checks={checks} disabled={!!ctx.busy}
+        note={ctx.s.gate === "allowed" ? "Changing a model changes the plan, so you approve it again before more steps run." : "Changing a model changes the plan. A step with its own model is set under Steps and models."}
+        onChange={(role, c) => {
+          const cur = role === "writes" ? writes : checks;
+          void save(c[0] === cur[0] && c[1] === cur[1] ? setSideEffort(plan, role === "writes" ? writing : checking, { route: c[0], model: c[1] }, c[2]) : move(plan, role, c));
+        }}
+        onPair={(w, c) => void save(move(move(plan, "writes", w), "checks", c))} />
+      {err && <p className="field-error" role="alert">{err}</p>}
+    </Section>
   );
 }
 
@@ -233,6 +264,7 @@ export default function TeamTab({ ctx, draft, setDraft }: { ctx: Ctx; draft: Pla
           <Crew ctx={ctx} />
           <p className="muted">Writers prepare the work. The second check gives it another pass; a different provider gives a more independent opinion.</p>
         </Section>
+        {p && <SideModels ctx={ctx} plan={p} />}
         {p && <Section title="Steps and models" value={`${p.stages.length} ${p.stages.length === 1 ? "step" : "steps"}`}>
           <StepModels ctx={ctx} plan={p} />
         </Section>}

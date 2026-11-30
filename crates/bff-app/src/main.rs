@@ -31,6 +31,8 @@ struct Shared {
     active: Arc<AtomicUsize>,
     /// Held for the whole of a run of steps, so nothing treats the moment between two steps as idle.
     hold: bff_core::app::RunHold,
+    /// Live runs draw on plan quota, so the interface must confirm once per launch.
+    swept: usize,
     /// The running prototype preview, if any.
     preview: Mutex<Option<bff_core::preview::Preview>>,
     /// GitHub and Notion. A refused credential blocks one until a person unblocks it.
@@ -39,19 +41,60 @@ struct Shared {
     spend: Arc<Mutex<bff_core::spend::SpendBook>>,
     /// The token cap for API routes that count tokens and have no prices.
     tokens: Arc<Mutex<bff_core::spend::SpendBook>>,
+    /// Where `claude` and `codex` were found. Looked for again by the connection checks and when the person
+    /// chooses a program, so a tool installed after launch is picked up without a restart.
+    tools: Arc<Mutex<Found>>,
 }
 
-/// Only API routes with settings and a key are runnable in the public beta.
+type Found = std::collections::BTreeMap<String, (PathBuf, String)>;
+
+/// Every build may run the person's own installed, signed-in Claude Code and Codex for a plan step they approved
+/// (Nitish, November 26, 2026; `CLAUDE.md`). The switch stays so the code says where the bridge is used.
+const BRIDGE: bool = true;
+/// The longest one step on a plan route may run before it is interrupted.
+const STEP_TIME_LIMIT_SECS: u64 = 600;
+
+/// The plan routes whose tool was found: R1 for Codex, R2 for Claude Code.
+fn bridged(found: &Found) -> Vec<&'static str> {
+    [("codex", "R1"), ("claude", "R2")]
+        .into_iter()
+        .filter(|(tool, _)| found.contains_key(*tool))
+        .map(|(_, route)| route)
+        .collect()
+}
+
+fn find_tools(data: &std::path::Path) -> Found {
+    // A build without the bridge never looks for, or starts, either tool.
+    if !BRIDGE {
+        return Found::new();
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let chosen = bff_core::tools::choices(data);
+    bff_core::tools::CHOOSABLE
+        .iter()
+        .filter_map(|&n| {
+            let found = bff_core::tools::find(n, &home, chosen.get(n).map(PathBuf::as_path))?;
+            Some((n.to_string(), found))
+        })
+        .collect()
+}
+
+/// The routes a plan may use: API routes with settings and a key, and the plan routes whose own program was found.
 /// A plan SproutCrew makes is moved onto these before it is approved.
 fn refresh_runnable(sh: &Shared) {
-    use bff_core::apiconfig::{states, RouteState};
-    let keys = bff_core::keychain::Keychain::new();
+    use bff_core::apiconfig::RouteState;
     let mut routes = Vec::new();
     routes.extend(
-        states(&api_config(&sh.data), &|n| keys.present(n))
+        route_states(&sh.data)
             .into_iter()
             .filter(|(_, st)| *st == RouteState::Ready)
             .map(|(r, _)| r),
+    );
+    // A plan route whose own tool was found can run too.
+    routes.extend(
+        bridged(&sh.tools.lock().expect("tools lock"))
+            .into_iter()
+            .map(str::to_string),
     );
     sh.app.lock().expect("app lock").set_runnable(routes);
 }
@@ -122,18 +165,52 @@ fn engine_for_at(mode: &str, sh: &Shared, _branch: usize) -> Result<Box<dyn Engi
     let keep_nothing =
         sh.app.lock().expect("app lock").plan_privacy() == bff_core::plan::Privacy::NoRetention;
     let mut engines = api_engines(&sh.data, &sh.spend, &sh.tokens, &sh.cancel, keep_nothing);
-    if engines.is_empty() {
+    let found = sh.tools.lock().expect("tools lock").clone();
+    let plan_routes = bridged(&found);
+    if engines.is_empty() && plan_routes.is_empty() {
         return Err("Connect an API key in Settings → AI connections before running AI work. Drafts and local project setup remain available.".into());
     }
     // OpenRouter first; a single key can both write and perform a clearly labelled checking pass.
     engines.sort_by_key(|(r, _)| if *r == "R12" { 0 } else { 1 });
     let planner = engines.first().map(|(route, _)| *route);
-    let mut routed = RoutedEngine::new(
-        Box::new(SubscriptionUnavailable),
-        Box::new(SubscriptionUnavailable),
-    )
-    .with_latch(sh.latch.clone())
-    .with_cancel(sh.cancel.clone());
+    // Each of several workers at once gets its own scratch folder, so two never share a working directory.
+    let scratch = |name: &str| {
+        let base = sh.data.join(name);
+        if _branch == 0 {
+            base
+        } else {
+            base.join(format!("w{_branch}"))
+        }
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    // The person's own signed-in tool, started from an empty environment. Its sign-in is never read here.
+    let codex: Box<dyn Engine> = match found.get("codex") {
+        Some((path, _)) if BRIDGE => Box::new(bff_core::codex_engine::CodexEngine {
+            codex: path.clone(),
+            home: home.clone(),
+            scratch: scratch("scratch"),
+            state_dir: sh.data.clone(),
+            lead_model: "gpt-6.1-terra".into(),
+            lead_effort: bff_core::codex::DEFAULT_CODEX_EFFORT.into(),
+            timeout_secs: STEP_TIME_LIMIT_SECS,
+            cancel: sh.cancel.clone(),
+        }),
+        _ => Box::new(SubscriptionUnavailable),
+    };
+    let claude: Box<dyn Engine> = match found.get("claude") {
+        Some((path, _)) if BRIDGE => Box::new(bff_core::claude_engine::ClaudeEngine {
+            claude: path.clone(),
+            home,
+            scratch: scratch("scratch-claude"),
+            state_dir: sh.data.clone(),
+            timeout_secs: STEP_TIME_LIMIT_SECS,
+            cancel: sh.cancel.clone(),
+        }),
+        _ => Box::new(SubscriptionUnavailable),
+    };
+    let mut routed = RoutedEngine::new(codex, claude)
+        .with_latch(sh.latch.clone())
+        .with_cancel(sh.cancel.clone());
     for (route, engine) in engines {
         routed = routed.with_route(route, engine);
     }
@@ -153,6 +230,15 @@ fn api_config(
         .unwrap_or_default()
 }
 
+/// The state of every API route on this Mac: its settings, whether its key is in the Keychain (never the key
+/// itself), and whether the provider refused that key.
+fn route_states(data: &std::path::Path) -> Vec<(String, bff_core::apiconfig::RouteState)> {
+    let keys = bff_core::keychain::Keychain::new();
+    bff_core::apiconfig::states_with(&api_config(data), &|n| keys.present(n), &|r| {
+        bff_core::connections::refused(data, r)
+    })
+}
+
 /// Engines for the API routes that have both settings and a key. None unless the person set both up.
 fn api_engines(
     data: &std::path::Path,
@@ -165,8 +251,7 @@ fn api_engines(
     use bff_core::http::HttpClient;
     use bff_core::keychain::Keychain;
     let cfg = api_config(data);
-    let keys = Keychain::new();
-    bff_core::apiconfig::ready_engines(&cfg, &|n| keys.present(n), &mut |p, c| {
+    bff_core::apiconfig::ready_engines_from(route_states(data), &cfg, &mut |p, c| {
         // The person's own service talks only to the host in its saved, checked address.
         let own = (p == bff_core::apiroute::Provider::Custom)
             .then(|| {
@@ -188,7 +273,14 @@ fn api_engines(
             c.allowance_micro,
         )
         .with_waits(cancel.clone(), RETRY_NOTICE.clone())
-        .with_no_retention(keep_nothing);
+        .with_no_retention(keep_nothing)
+        .with_refusal_hook({
+            // The provider refused the key: the route waits to be connected again and is not sent to meanwhile.
+            let (dir, route) = (data.to_path_buf(), p.route());
+            Arc::new(move || {
+                let _ = bff_core::connections::mark_refused(&dir, route, now());
+            })
+        });
         let engine = match own {
             Some(a) => engine.with_endpoint(a.base),
             None => engine,
@@ -198,7 +290,12 @@ fn api_engines(
         let engine = if p == bff_core::apiroute::Provider::OpenRouter {
             let dir = data.to_path_buf();
             let seeing = data.to_path_buf();
+            let limits = data.to_path_buf();
             engine
+                // No request asks a model for more output than it allows (docs/issues.md 162).
+                .with_output_limits(Arc::new(move |model: &str| {
+                    bff_core::catalog::load(&limits)?.find(model)?.max_output
+                }))
                 .with_project_limit(Arc::new(move |model: &str| {
                     let m = bff_core::catalog::load(&dir)?.find(model)?.clone();
                     Some((m.input_per_mtok?, m.output_per_mtok?))
@@ -256,9 +353,12 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-fn app_info(app: tauri::AppHandle) -> Value {
+fn app_info(sh: State<'_, Shared>, app: tauri::AppHandle) -> Value {
     json!({
         "version": app.package_info().version.to_string(),
+        "codex_found": false,
+        "api_only": true,
+        "swept_orphans": sh.swept,
         "stress_mode": std::env::var_os("BFF_STRESS_REPORT").is_some(),
         "built_at": built_at(),
     })
@@ -307,6 +407,44 @@ fn create_project(
         now(),
         allow_key_shape.unwrap_or(false),
     )
+}
+
+#[tauri::command(async)]
+fn create_sample_project(sh: State<'_, Shared>) -> Result<String, String> {
+    sh.app
+        .lock()
+        .expect("app lock")
+        .create_sample_project(now())
+}
+
+#[tauri::command]
+fn analytics_status(sh: State<'_, Shared>) -> Value {
+    let st = sh
+        .app
+        .lock()
+        .expect("app lock")
+        .analytics_status(env!("CARGO_PKG_VERSION"));
+    serde_json::to_value(st).unwrap_or_else(|_| json!({"enabled": false}))
+}
+
+#[tauri::command]
+fn set_analytics(sh: State<'_, Shared>, enabled: bool) -> Result<Value, String> {
+    let st = sh
+        .app
+        .lock()
+        .expect("app lock")
+        .set_analytics(enabled, env!("CARGO_PKG_VERSION"))?;
+    serde_json::to_value(st).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reset_analytics(sh: State<'_, Shared>) -> Result<Value, String> {
+    let st = sh
+        .app
+        .lock()
+        .expect("app lock")
+        .reset_analytics(env!("CARGO_PKG_VERSION"))?;
+    serde_json::to_value(st).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -359,6 +497,16 @@ fn archive_project(sh: State<'_, Shared>, name: String) -> Result<(), String> {
 #[tauri::command]
 fn restore_project(sh: State<'_, Shared>, name: String) -> Result<(), String> {
     sh.app.lock().expect("app lock").restore_project(&name)
+}
+
+/// Permanently deletes a project folder and all of its files from this Mac. Refused while any run
+/// is active so nothing can delete a folder while a step is writing to it.
+#[tauri::command]
+fn delete_project(sh: State<'_, Shared>, name: String) -> Result<(), String> {
+    if sh.active.load(Ordering::SeqCst) > 0 {
+        return Err("Finish or stop the current work before you delete a project.".into());
+    }
+    sh.app.lock().expect("app lock").delete_project(&name)
 }
 
 #[tauri::command]
@@ -460,6 +608,10 @@ fn mark_reviewed(sh: State<'_, Shared>, project: String, version: String) -> Res
 /// Approves the open plan only if it is the named project and still the version the person read (`hash`).
 #[tauri::command]
 fn approve(sh: State<'_, Shared>, project: String, hash: String) -> Result<(), String> {
+    // Nothing runs before the person has agreed to the terms, so no plan can be approved before then either.
+    if !bff_core::terms::agreed(&sh.data) {
+        return Err(bff_core::terms::NOT_AGREED.into());
+    }
     sh.app
         .lock()
         .expect("app lock")
@@ -805,17 +957,18 @@ fn spend_raise(sh: State<'_, Shared>, unit: String, new_cap: f64) -> Result<Valu
 /// Which API routes are ready, missing a key, or not set up.
 #[tauri::command]
 fn api_routes(sh: State<'_, Shared>) -> Value {
-    use bff_core::apiconfig::{states, RouteState};
+    use bff_core::apiconfig::RouteState;
     let keys = bff_core::keychain::Keychain::new();
     let cfg = api_config(&sh.data);
     Value::Array(
-        states(&cfg, &|n| keys.present(n))
+        route_states(&sh.data)
             .into_iter()
             .map(|(route, st)| {
                 let mut v = json!({"route": route, "state": match st {
                     RouteState::Ready => "ready",
                     RouteState::NoKey => "no_key",
                     RouteState::NotConfigured => "not_configured",
+                    RouteState::Reconnect => "reconnect",
                 }});
                 // The person's own service shows its address and model, never its key.
                 if let Some(c) = cfg.get(&route).filter(|_| route == "R13") {
@@ -830,7 +983,7 @@ fn api_routes(sh: State<'_, Shared>) -> Value {
 }
 
 /// The routes whose key can be pasted in Settings.
-const KEY_ROUTES: [&str; 4] = ["R12", "R3", "R5", "R9"];
+const KEY_ROUTES: [&str; 5] = bff_core::profile::KEY_ROUTES;
 
 /// Checks a pasted key with a read-only provider endpoint, saves it in the Keychain, and switches the route on
 /// with token limits if it had no settings. The key is never logged or returned.
@@ -838,6 +991,7 @@ const KEY_ROUTES: [&str; 4] = ["R12", "R3", "R5", "R9"];
 async fn save_key(sh: State<'_, Shared>, route: String, key: String) -> Result<Value, String> {
     let data = sh.data.clone();
     let app = sh.app.clone();
+    let latch = sh.latch.clone();
     blocking(&sh, move || {
         let provider = KEY_ROUTES
             .contains(&route.as_str())
@@ -875,6 +1029,12 @@ async fn save_key(sh: State<'_, Shared>, route: String, key: String) -> Result<V
             std::fs::rename(&temporary, &path).map_err(|e| e.to_string())?;
         }
         bff_core::keychain::Keychain::new().save(provider.credential(), key)?;
+        // The provider has just accepted this key, so an earlier refusal no longer stands.
+        bff_core::connections::clear(&data, provider.route())?;
+        // AI work held because a key was refused goes on once no key is still refused. Any other stop stays.
+        if !bff_core::connections::any_refused(&data) {
+            latch.clear_refused_key();
+        }
         Ok(())
     })
     .await??;
@@ -991,6 +1151,7 @@ fn remove_key(sh: State<'_, Shared>, route: String) -> Result<Value, String> {
         .flatten()
         .ok_or("Keys for that provider are not set here")?;
     bff_core::keychain::Keychain::new().remove(provider.credential())?;
+    bff_core::connections::clear(&sh.data, provider.route())?;
     refresh_runnable(&sh);
     Ok(api_routes(sh))
 }
@@ -1036,66 +1197,6 @@ async fn read_notion_page(sh: State<'_, Shared>, link: String) -> Result<Value, 
             app.lock()
                 .expect("app lock")
                 .read_notion_page(&mut guard, &keys, &mut client, &link);
-        r
-    })
-    .await?
-}
-
-/// Whether Google Docs is offered in this version, and whether this Mac is signed in to it.
-#[tauri::command]
-fn google_docs_status() -> Value {
-    use bff_core::connector::Credentials;
-    let keys = bff_core::keychain::Keychain::new();
-    json!({"available": bff_core::google_docs::available(), "connected": keys.get(bff_core::google_docs::KEY_ITEM).is_some()})
-}
-
-/// Signs in to Google Docs in the browser, view-only, and keeps the lasting sign-in in the Keychain. It listens
-/// once on 127.0.0.1 for Google's answer and gives up after three minutes.
-#[tauri::command]
-async fn connect_google_docs(sh: State<'_, Shared>) -> Result<Value, String> {
-    blocking(&sh, move || -> Result<(), String> {
-        use bff_core::google_docs as g;
-        let id = g::CLIENT_ID.ok_or("Google Docs is not available in this version yet")?;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        let redirect = format!(
-            "http://127.0.0.1:{}",
-            listener.local_addr().map_err(|e| e.to_string())?.port()
-        );
-        let (state, verifier) = (g::random_token()?, g::random_token()?);
-        let url = g::auth_url(id, &redirect, &state, &verifier);
-        std::process::Command::new("/usr/bin/open")
-            .arg(&url)
-            .env_clear()
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let code = g::wait_for_code(&listener, &state, std::time::Duration::from_secs(180))?;
-        let mut client = bff_core::http::HttpClient::new(&[g::TOKEN_HOST]);
-        let refresh = g::exchange(&mut client, &code, &verifier, &redirect)?;
-        bff_core::keychain::Keychain::new().save(g::KEY_ITEM, &g::to_store(&refresh))
-    })
-    .await??;
-    Ok(google_docs_status())
-}
-
-/// Forgets the Google Docs sign-in on this Mac. Access can also be removed in the Google account.
-#[tauri::command]
-fn disconnect_google_docs() -> Result<Value, String> {
-    bff_core::keychain::Keychain::new().remove(bff_core::google_docs::KEY_ITEM)?;
-    Ok(google_docs_status())
-}
-
-/// Reads a Google Doc by its link and keeps it as a Markdown source.
-#[tauri::command]
-async fn read_google_doc(sh: State<'_, Shared>, link: String) -> Result<Value, String> {
-    let app = sh.app.clone();
-    blocking(&sh, move || {
-        use bff_core::google_docs as g;
-        let mut client = bff_core::http::HttpClient::new(&[g::TOKEN_HOST, g::DOCS_HOST]);
-        let keys = bff_core::keychain::Keychain::new();
-        let r = app
-            .lock()
-            .expect("app lock")
-            .read_google_doc(&keys, &mut client, &link);
         r
     })
     .await?
@@ -1447,18 +1548,9 @@ fn coordinator_dismiss(sh: State<'_, Shared>, id: String) -> Result<(), String> 
     sh.app.lock().expect("app lock").coordinator_dismiss(&id)
 }
 
-/// The tools for making files on this Mac. Keynote is offered when it is installed; the core still uses it only
-/// for an approved plan that allows it.
+/// The tools for making files on this Mac.
 fn file_tools(home: &str) -> bff_core::clientfiles::Tools {
-    let mut t = bff_core::clientfiles::Tools::detect(home);
-    t.keynote = bff_core::keynote::find_app().is_some();
-    t
-}
-
-/// Lets Keynote build the deck for this project, or stops it. It changes the plan, so it needs a new approval.
-#[tauri::command]
-fn set_keynote(sh: State<'_, Shared>, on: bool) -> Result<(), Vec<String>> {
-    sh.app.lock().expect("app lock").set_keynote(on, now())
+    bff_core::clientfiles::Tools::detect(home)
 }
 
 /// The name, size and kind of each path the person dropped or typed, for the list on the new project screen.
@@ -1478,10 +1570,34 @@ fn work_running(sh: State<'_, Shared>) -> bool {
     sh.active.load(Ordering::SeqCst) > 0
 }
 
-/// Whether Keynote is installed on this Mac.
+/// The plan routes that can run on this Mac: R1 when Codex was found, R2 when Claude Code was found. With only a
+/// plan and no API key, New project still has a service to run on.
 #[tauri::command]
-fn keynote_installed() -> bool {
-    bff_core::keynote::find_app().is_some()
+fn plan_routes(sh: State<'_, Shared>) -> Vec<String> {
+    bridged(&sh.tools.lock().expect("tools lock"))
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the person has agreed to the current terms on this Mac.
+#[tauri::command]
+fn terms_agreed(sh: State<'_, Shared>) -> bool {
+    bff_core::terms::agreed(&sh.data)
+}
+
+/// Records that the person agreed to the current terms.
+#[tauri::command]
+fn agree_terms(sh: State<'_, Shared>) -> Result<(), String> {
+    bff_core::terms::agree(&sh.data, now())?;
+    app_log(&sh.data, "terms.agreed", bff_core::terms::VERSION);
+    Ok(())
+}
+
+/// Quits the app, for a person who does not agree to the terms.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 /// Makes the Word file, the PDF, and the deck for the client from two steps' results.
@@ -1880,8 +1996,7 @@ fn export_log(app: tauri::AppHandle, sh: State<'_, Shared>) -> Result<String, St
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_else(|| "unknown".into());
-    let keys = bff_core::keychain::Keychain::new();
-    let routes = bff_core::apiconfig::states(&api_config(&sh.data), &|n| keys.present(n))
+    let routes = route_states(&sh.data)
         .into_iter()
         .map(|(r, st)| format!("{r} {st:?}"))
         .collect::<Vec<_>>()
@@ -2026,6 +2141,11 @@ fn remove_source(sh: State<'_, Shared>, id: String) -> Result<(), String> {
     sh.app.lock().expect("app lock").remove_source(&id)
 }
 
+#[tauri::command]
+fn analyze_source(sh: State<'_, Shared>, id: String) -> Result<Value, String> {
+    sh.app.lock().expect("app lock").analyze_source(&id)
+}
+
 /// A run of steps begins. Until `end_run`, no other project is opened or made, even between two steps. A stop
 /// from an earlier run is cleared here, when no step is still in flight. Refused when a run is already going, which
 /// is what a project left and opened again would otherwise start a second time (a second paid run of the same step).
@@ -2053,43 +2173,6 @@ fn stop_run(sh: State<'_, Shared>, steps: Option<bool>) {
     if steps == Some(true) {
         let _ = sh.app.lock().expect("app lock").record_stop(now());
     }
-}
-
-/// Makes outbox drafts from the posts in a step's newest result. Drafts only: each still needs approval.
-#[tauri::command]
-fn queue_to_drafts(
-    sh: State<'_, Shared>,
-    stage: String,
-    start: u64,
-    spacing: u64,
-) -> Result<Value, String> {
-    sh.app
-        .lock()
-        .expect("app lock")
-        .queue_to_drafts(&stage, start, spacing)
-}
-
-#[tauri::command]
-fn outbox_draft(sh: State<'_, Shared>, text: String, at: u64) -> Result<String, String> {
-    sh.app.lock().expect("app lock").outbox_draft(&text, at)
-}
-
-#[tauri::command]
-fn outbox_approve(sh: State<'_, Shared>, project: String, id: String) -> Result<(), String> {
-    let mut app = sh.app.lock().expect("app lock");
-    app.require_open(&project)?;
-    app.outbox_approve(&id, &sh.approver)
-}
-
-#[tauri::command]
-fn outbox_cancel(sh: State<'_, Shared>, id: String) -> Result<(), String> {
-    sh.app.lock().expect("app lock").outbox_cancel(&id)
-}
-
-/// Sends what a person approved and is due. Only the fake destination exists in this build.
-#[tauri::command]
-fn outbox_send_due(sh: State<'_, Shared>) -> Result<Vec<Value>, String> {
-    sh.app.lock().expect("app lock").outbox_send_due(now())
 }
 
 #[tauri::command]
@@ -2181,29 +2264,94 @@ fn start_preview(sh: State<'_, Shared>) -> Result<String, String> {
         old.stop();
     }
     std::process::Command::new("/usr/bin/open")
+        .env_clear()
         .arg(&url)
         .spawn()
         .map_err(|e| format!("could not open the browser: {e}"))?;
     Ok(url)
 }
 
-/// Checks before a run: API connections, export tools, and disk.
+/// Where `claude` and `codex` were found, looked for again now, and which of them the person chose by hand.
+#[tauri::command]
+async fn tools(sh: State<'_, Shared>) -> Result<Value, String> {
+    let data = sh.data.clone();
+    let tools = sh.tools.clone();
+    blocking(&sh, move || {
+        let found = find_tools(&data);
+        *tools.lock().expect("tools lock") = found.clone();
+        tool_list(&data, &found)
+    })
+    .await
+    .inspect(|_| refresh_runnable(&sh))
+}
+
+fn tool_list(data: &std::path::Path, found: &Found) -> Value {
+    let chosen = bff_core::tools::choices(data);
+    let list: Vec<Value> = bff_core::tools::CHOOSABLE
+        .iter()
+        .map(|&n| {
+            let (path, version) = found.get(n).cloned().unzip();
+            json!({ "name": n, "path": path, "version": version, "chosen": chosen.get(n) })
+        })
+        .collect();
+    json!(list)
+}
+
+/// Keeps a program the person pointed at for `claude` or `codex`, or forgets the choice when `path` is empty.
+#[tauri::command]
+async fn choose_tool(sh: State<'_, Shared>, name: String, path: String) -> Result<Value, String> {
+    let data = sh.data.clone();
+    let tools = sh.tools.clone();
+    blocking(&sh, move || {
+        let path = path.trim();
+        let chosen = (!path.is_empty()).then(|| PathBuf::from(path));
+        bff_core::tools::choose(&data, &name, chosen.as_deref())?;
+        let found = find_tools(&data);
+        *tools.lock().expect("tools lock") = found.clone();
+        Ok(tool_list(&data, &found))
+    })
+    .await?
+    .inspect(|_| refresh_runnable(&sh))
+}
+
+/// Checks before a run: CLI versions, plan windows, credit balance, tools, and disk.
 #[tauri::command]
 async fn preflight(sh: State<'_, Shared>) -> Result<Value, String> {
     let data = sh.data.clone();
-    blocking(&sh, move || preflight_checks(&data))
-        .await?
-        .inspect(|_| refresh_runnable(&sh))
+    let latch = sh.latch.clone();
+    let tools = sh.tools.clone();
+    blocking(&sh, move || {
+        let found = find_tools(&data);
+        *tools.lock().expect("tools lock") = found.clone();
+        preflight_checks(&data, &latch, &found)
+    })
+    .await?
+    .inspect(|_| refresh_runnable(&sh))
 }
 
-fn preflight_checks(data: &std::path::Path) -> Result<Value, String> {
+fn preflight_checks(
+    data: &std::path::Path,
+    latch: &bff_core::stop::StopLatch,
+    found: &Found,
+) -> Result<Value, String> {
     let home = std::env::var("HOME").unwrap_or_default();
-    let keys = bff_core::keychain::Keychain::new();
-    let ready = bff_core::apiconfig::states(&api_config(data), &|n| keys.present(n))
+    let _ = latch;
+    let ready = route_states(data)
         .iter()
         .any(|(_, st)| *st == bff_core::apiconfig::RouteState::Ready);
+    // Only whether each program is there: its sign-in is never read (docs/issues.md 157).
+    let plan_check = |name: &str, program: &str, plan: &str, sign_in: &str| match found.get(name) {
+        Some((_, version)) => {
+            json!({"name": program, "status": "pass", "detail": format!("Found ({version}). Steps on your {plan} plan can run. SproutCrew does not read your sign-in.")})
+        }
+        None => {
+            json!({"name": program, "status": "warn", "detail": format!("Not found. To use your {plan} plan, install {program} and {sign_in} in Terminal.")})
+        }
+    };
+    let plans = !bridged(found).is_empty();
     let typst = bff_core::typst::detect_in(&bff_core::typst::candidate_paths(&home));
     let free_bytes = std::process::Command::new("/bin/df")
+        .env_clear()
         .args(["-k"])
         .arg(data)
         .output()
@@ -2220,10 +2368,11 @@ fn preflight_checks(data: &std::path::Path) -> Result<Value, String> {
         .map(|k| k * 1024);
     let disk_ok = free_bytes.is_some_and(|n| n >= 500 * 1024 * 1024);
     Ok(json!({
-        "can_start": ready && disk_ok,
+        "can_start": (ready || plans) && disk_ok,
         "checks": [
-            {"name": "API connection", "status": if ready { "pass" } else { "fail" }, "detail": if ready { "A key and request limits are configured. Provider availability is checked when a request runs." } else { "Connect OpenRouter, Anthropic, or OpenAI in AI connections." }},
-            {"name": "Subscription access", "status": "pass", "detail": "Disabled in this beta. No Claude or ChatGPT subscription credentials are used."},
+            {"name": "API connection", "status": if ready { "pass" } else if plans { "warn" } else { "fail" }, "detail": if ready { "A key and request limits are configured. Provider availability is checked when a request runs." } else if plans { "No API key is set up. Steps can still run on your Claude or ChatGPT plan." } else { "Connect OpenRouter, Anthropic, or OpenAI in AI connections, or use a Claude or ChatGPT plan." }},
+            plan_check("claude", "Claude Code", "Claude", "run claude and follow its sign-in"),
+            plan_check("codex", "Codex", "ChatGPT", "run codex login"),
             {"name": "PDF export", "status": if typst.is_some() { "pass" } else { "warn" }, "detail": if typst.is_some() { "Typst is available." } else { "PDF export is unavailable; Markdown exports remain available." }},
             {"name": "Free disk space", "status": if disk_ok { "pass" } else { "fail" }, "detail": if disk_ok { "At least 500 MB is available." } else { "At least 500 MB of free space is needed, or space could not be checked." }}
         ]
@@ -2237,20 +2386,78 @@ fn read_artifact(sh: State<'_, Shared>, file: String) -> Result<String, String> 
 
 #[tauri::command]
 fn check_assignment(route: String, model: String, effort: String) -> Result<(), String> {
-    if bff_core::apiroute::Provider::for_route(&route).is_none() {
-        return Err(
-            "Subscription routes are unavailable in this beta. Choose a connected API provider."
-                .into(),
-        );
+    if let Some(why) = bff_core::profile::blocked(&route) {
+        return Err(why.into());
     }
     App::check_assignment(&route, &model, &effort)
+}
+
+/// Who makes each chosen model, which host runs it and what pays for it, and whether the second check comes from
+/// a different maker. The crew picker shows this before a plan exists; the core decides it the same way for a plan.
+#[tauri::command]
+fn crew_pair(sh: State<'_, Shared>, writer: [String; 3], reviewer: [String; 3]) -> Value {
+    json!(bff_core::profile::pair(
+        (&writer[0], &writer[1]),
+        (&reviewer[0], &reviewer[1]),
+        &api_config(&sh.data),
+    ))
+}
+
+/// Everything the crew picker lists: each model with its maker, host, what pays, price and whether its provider is
+/// connected, and the suggested pairs. Reads OpenRouter's saved list and the Keychain's item names, never a key.
+#[tauri::command]
+async fn crew_options(sh: State<'_, Shared>) -> Result<Value, String> {
+    let data = sh.data.clone();
+    let found = sh.tools.lock().expect("tools lock").clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (models, _, _) = catalog_with(&data, false);
+        let cfg = api_config(&data);
+        let plan_routes = BRIDGE.then(|| bridged(&found));
+        json!({
+            "options": bff_core::profile::options(&cfg, &route_states(&data), &models, plan_routes.as_deref()),
+            "pairs": bff_core::profile::PAIRS.iter().map(|(w, c)| json!({"writes": ["R12", w], "checks": ["R12", c]})).collect::<Vec<_>>(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// One starting model for each open-weight family, with its maker and the terms its weights are released under.
+#[tauri::command]
+fn open_weight_models(sh: State<'_, Shared>) -> Value {
+    let cfg = api_config(&sh.data);
+    Value::Array(
+        bff_core::profile::OPEN_WEIGHT
+            .iter()
+            .map(|f| {
+                let p = bff_core::profile::profile("R12", f.openrouter, &cfg);
+                json!({"family": f.family, "route": "R12", "model": f.openrouter, "maker": p.maker_name,
+                    "structured_output": f.structured, "terms": f.terms})
+            })
+            .collect(),
+    )
+}
+
+/// Keeps the New project form as it stands, so connecting a provider or quitting does not lose it.
+#[tauri::command]
+fn save_draft(sh: State<'_, Shared>, draft: bff_core::draft::Draft) -> Result<(), String> {
+    bff_core::draft::save(&sh.data, draft, now())
+}
+
+#[tauri::command]
+fn load_draft(sh: State<'_, Shared>) -> Option<bff_core::draft::Draft> {
+    bff_core::draft::load(&sh.data)
+}
+
+#[tauri::command]
+fn clear_draft(sh: State<'_, Shared>) -> Result<(), String> {
+    bff_core::draft::clear(&sh.data)
 }
 
 /// The reviewer used when none is chosen, for an author on this route: `[route, model, effort]`.
 #[tauri::command]
 fn default_reviewer(sh: State<'_, Shared>, route: String) -> [&'static str; 3] {
-    let keys = bff_core::keychain::Keychain::new();
-    let ready = bff_core::apiconfig::states(&api_config(&sh.data), &|n| keys.present(n));
+    let ready = route_states(&sh.data);
     let chosen = ready
         .iter()
         .find(|(r, st)| r != &route && *st == bff_core::apiconfig::RouteState::Ready)
@@ -2463,6 +2670,15 @@ fn main() {
                 "app.start",
                 &format!("version {}", app.package_info().version),
             );
+            bff_core::profile::set_bridge(BRIDGE);
+            // Recovery, not prevention: end any child a crash or force quit left behind.
+            let swept = if BRIDGE {
+                bff_core::sweep::sweep(&data.join("children.jsonl"), Duration::from_secs(2))
+                    .map(|v| v.iter().filter(|s| s.ended).count())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             // If a saved book cannot be read, the history that would justify any spending is lost, so that book
             // allows no spending until the person fixes the file. It is never replaced by a fresh allowance.
             let spend =
@@ -2489,10 +2705,12 @@ fn main() {
                 latch: bff_core::stop::StopLatch::new(),
                 spend: Arc::new(Mutex::new(spend)),
                 tokens: Arc::new(Mutex::new(tokens)),
+                tools: Arc::new(Mutex::new(find_tools(&data))),
                 data,
                 cancel: Arc::new(AtomicBool::new(false)),
                 hold: bff_core::app::RunHold::new(active.clone()),
                 active,
+                swept,
                 preview: Mutex::new(None),
                 connectors: Arc::new(Mutex::new({
                     let mut c = bff_core::connector::Connectors::default();
@@ -2563,6 +2781,12 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            crew_pair,
+            crew_options,
+            open_weight_models,
+            save_draft,
+            load_draft,
+            clear_draft,
             stop_reading,
             attention_status,
             set_notifications,
@@ -2570,9 +2794,14 @@ fn main() {
             list_projects,
             projects_overview,
             create_project,
+            create_sample_project,
+            analytics_status,
+            set_analytics,
+            reset_analytics,
             create_project_from,
             open_project,
             archive_project,
+            delete_project,
             set_stand_ins,
             restore_project,
             get_state,
@@ -2605,6 +2834,8 @@ fn main() {
             project_results,
             export_client_files,
             final_files,
+            tools,
+            choose_tool,
             save_key,
             save_own_ai,
             remove_own_ai,
@@ -2639,6 +2870,7 @@ fn main() {
             add_source_results,
             add_source_bytes,
             remove_source,
+            analyze_source,
             set_source_role,
             stop_run,
             begin_run,
@@ -2651,10 +2883,6 @@ fn main() {
             notify_run,
             set_notification_names,
             read_notion_page,
-            google_docs_status,
-            connect_google_docs,
-            disconnect_google_docs,
-            read_google_doc,
             template_preview,
             use_template,
             edit_template,
@@ -2672,11 +2900,6 @@ fn main() {
             spend_raise,
             connector_read,
             unblock_connector,
-            outbox_draft,
-            queue_to_drafts,
-            outbox_approve,
-            outbox_cancel,
-            outbox_send_due,
             set_presentation,
             export_package,
             export_decision_log,
@@ -2699,9 +2922,11 @@ fn main() {
             running_code_allowed,
             set_running_code,
             set_prototype,
-            set_keynote,
-            keynote_installed,
             work_running,
+            terms_agreed,
+            plan_routes,
+            agree_terms,
+            quit_app,
             path_info,
             deselect_tool,
             start_preview,

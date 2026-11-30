@@ -59,3 +59,10 @@ test("J and K move through the items in board order and stop at the ends", () =>
   assert.equal(moveFrom(g, at("plan"), -1)?.kind, "plan");
   assert.equal(moveFrom(g, null, 1)?.kind, "plan");
 });
+
+test("within a group the newest comes first, and risk then the core's order decide between items of the same time", () => {
+  const at = (i: ReturnType<typeof item>, t: number) => ({ ...i, at: t });
+  const g = boardGroups([at(item("failure", "consequential", "old"), 10), at(item("failure", "consequential", "new"), 90), at(item("code", "destructive", "mid"), 50), at(item("write", "consequential", "mid2"), 50)]);
+  assert.deepEqual(g[0].items.map((i) => i.project), ["mid", "mid2"]);
+  assert.deepEqual(g[1].items.map((i) => i.project), ["new", "old"]);
+});

@@ -28,6 +28,9 @@ pub struct Studio {
     pub journal: Journal,
     plan: Option<Plan>,
     approval: Option<Approval>,
+    /// What the approval bound about each model: maker, host and funding. `None` for an approval made before
+    /// these were recorded.
+    bound: Option<Vec<crate::profile::Bound>>,
     tasks: u32,
     reserve: Reservations,
     /// Stages a person must unblock before they can start.
@@ -256,6 +259,7 @@ impl Studio {
     pub fn open(project: Project) -> Result<Studio, String> {
         let journal = Journal::open(&project.journal_path())?;
         let (mut plan, mut approval, mut tasks) = (None, None, 0);
+        let mut bound: Option<Vec<crate::profile::Bound>> = None;
         let mut blocked: Vec<(String, String)> = Vec::new();
         let mut budget: Option<(u64, u64)> = None;
         let mut unfinished: Vec<String> = Vec::new();
@@ -288,7 +292,8 @@ impl Studio {
                     approval = Some(Approval {
                         plan_hash: e.payload["hash"].as_str().unwrap_or_default().to_string(),
                         approved_by: e.payload["by"].as_str().unwrap_or_default().to_string(),
-                    })
+                    });
+                    bound = serde_json::from_value(e.payload["binding"].clone()).ok();
                 }
                 "worker.dispatched" => tasks += 1,
                 "stage.blocked" => blocked.push((
@@ -306,6 +311,7 @@ impl Studio {
             journal,
             plan,
             approval,
+            bound,
             tasks,
             reserve: Reservations::default(),
             blocked,
@@ -982,7 +988,6 @@ impl Studio {
 
     pub fn approve(&mut self, by: &str, now: u64) -> Result<(), String> {
         let plan = self.plan.as_ref().ok_or("there is no plan to approve")?;
-        let _ = plan;
         if by.trim().is_empty() {
             return Err("Name the person approving".into());
         }
@@ -990,12 +995,14 @@ impl Studio {
             plan_hash: self.approval_hash()?,
             approved_by: by.trim().into(),
         };
+        let binding = crate::profile::binding(plan, &self.api_routes());
         self.journal.append(
             "plan.approved",
-            &json!({"hash": a.plan_hash, "by": a.approved_by, "plan": self.plan(), "policy": self.policy()?, "trigger": "explicit plan approval"}),
+            &json!({"hash": a.plan_hash, "by": a.approved_by, "plan": self.plan(), "policy": self.policy()?, "trigger": "explicit plan approval", "binding": binding, "independence": crate::profile::independence(plan)}),
             now,
         )?;
         self.approval = Some(a);
+        self.bound = Some(binding);
         Ok(())
     }
 
@@ -1188,6 +1195,29 @@ impl Studio {
         Ok(())
     }
 
+    /// The request limits file's routes. An unreadable file gives none, and the approval hash already covers its
+    /// bytes, so a change to it is a changed plan.
+    pub fn api_routes(&self) -> std::collections::BTreeMap<String, crate::apiconfig::RouteConfig> {
+        self.project
+            .root
+            .parent()
+            .and_then(std::path::Path::parent)
+            .and_then(|p| std::fs::read_to_string(p.join("api-routes.json")).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .and_then(|v| crate::apiconfig::parse(&v).ok())
+            .unwrap_or_default()
+    }
+
+    /// What the approval bound about each model, if it recorded that.
+    pub fn bound(&self) -> Option<&[crate::profile::Bound]> {
+        self.bound.as_deref()
+    }
+
+    /// Refuses a request to a model, host or funding the approval did not bind. See [`crate::profile::check_bound`].
+    pub fn check_bound(&self, who: &crate::plan::Assignment) -> Result<(), String> {
+        crate::profile::check_bound(self.bound(), who, &self.api_routes())
+    }
+
     pub fn approval_by(&self) -> Option<&str> {
         self.approval.as_ref().map(|a| a.approved_by.as_str())
     }
@@ -1253,7 +1283,6 @@ mod tests {
             }],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         }
     }
 
@@ -1333,7 +1362,6 @@ mod tests {
             team: vec![],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         };
         assert!(validate_plan(&empty).len() >= 3);
         let mut s = studio("invalid");

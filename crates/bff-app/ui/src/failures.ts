@@ -1,7 +1,14 @@
 /** A stop that holds all AI work until the app is reopened: a charge that could not be confirmed, or a step
  *  refused because such a stop is held. */
 export function heldStop(why: string): boolean {
+  if (refusedKey(why)) return true;
   return why.startsWith("stopped:") && (why.includes("AI work is on hold") || why.includes("cannot tell whether the request was charged"));
+}
+
+/** The provider that refused its saved key, from the step that was refused or from a step held after it. Empty
+ *  for any other failure. This stop ends when a working key is saved, with no need to reopen the app. */
+export function refusedKey(why: string): string {
+  return (/the API key was refused by (.+?) \(status/.exec(why) ?? /AI work is on hold\. (.+?) refused the saved API key/.exec(why))?.[1] ?? "";
 }
 
 /** A stop held because the app's own token or spending cap was reached. A higher cap in Usage lets it go on
@@ -13,6 +20,8 @@ export function capStop(why: string): boolean {
 /** A failure note as a sentence: without its "stopped:" or "paused:" label, with a capital and one full stop. The
  *  advice a held stop repeats is left to the box around it. */
 export function plainWhy(why: string): string {
+  const refused = refusedKey(why);
+  if (refused) return `${refused} refused the saved API key.`;
   let w = why.replace(/^(stopped|paused):\s*/, "").replace(/\s*Check your usage with the provider, then quit and reopen SproutCrew to go on\.?$/, "").replace(/^AI work is on hold\.\s*/, "").trim().replace(/[.\s]+$/, "");
   w = w.charAt(0).toUpperCase() + w.slice(1);
   return w ? `${w}.` : "";

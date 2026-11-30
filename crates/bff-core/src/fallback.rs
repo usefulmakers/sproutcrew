@@ -1,7 +1,7 @@
 //! Provider fallback. When one route fails in a way that says nothing about safety (a timeout, a crashed
 //! process, an outage, a rate limit), the plan may name a stand-in for that role on the other route. The
 //! stand-in is part of the approved plan, so using it widens nothing. A safety stop (billing route
-//! mismatch, the 50 percent rule, a write outside the folder, a policy violation, a cancel) never falls
+//! mismatch, the 75 percent rule, a write outside the folder, a policy violation, a cancel) never falls
 //! back, because a failed check is a result and not a reason to try another way. One fallback per task.
 //!
 //! Only writing roles get a stand-in. A check that moved to the other provider could land on the provider of the
@@ -199,7 +199,6 @@ mod tests {
                 vec![]
             },
             privacy: Default::default(),
-            keynote: false,
         }
     }
 
@@ -223,7 +222,7 @@ mod tests {
     fn a_safety_stop_never_falls_back_whatever_is_approved() {
         for f in [
             Failure::BillingRouteMismatch,
-            Failure::StopRule("plan window at 50%".into()),
+            Failure::StopRule("plan window at 75%".into()),
             Failure::OutsideWrite,
             Failure::PolicyViolation,
             Failure::Cancelled,

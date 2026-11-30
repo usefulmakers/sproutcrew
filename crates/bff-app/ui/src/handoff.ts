@@ -1,9 +1,9 @@
-export type Dest = "app" | "next" | "client" | "notion" | "github" | "posts";
+export type Dest = "app" | "next" | "client" | "notion" | "github";
 
 /** Where work can go, most useful first. A project with code leads with what was built, and a project without any
  *  has no app to open. Documents and slides stay available either way. */
 export function destOrder(hasCode: boolean): Dest[] {
-  return hasCode ? ["app", "next", "github", "client", "notion", "posts"] : ["client", "next", "notion", "github", "posts"];
+  return hasCode ? ["app", "next", "github", "client", "notion"] : ["client", "next", "notion", "github"];
 }
 
 /** The result a follow-on project most likely needs: the finished document, or else the last step that finished. */

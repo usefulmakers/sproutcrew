@@ -12,15 +12,17 @@ import { Hud } from "./Gauge";
 import { GuardStrip } from "./Policy";
 import Gate, { Skeleton } from "./Gate";
 import CostTab from "./Cost";
-import NewProject, { RestartDraft } from "./NewProject";
+import NewProject, { Created, CREATED_KEY, RestartDraft } from "./NewProject";
 import CommandPalette, { PaletteItem } from "./CommandPalette";
 import Settings from "./Settings";
 import ShareTab from "./Share";
 import Splash from "./Splash";
+import Terms from "./Terms";
+import LegalDialog, { LegalView } from "./LegalDialogs";
 import BrandMark from "./BrandMark";
 import Stress from "./Stress";
 import TeamTab, { MaterialTab } from "./Team";
-import { Ctx, PillState, Section, setRoleLabels, shortHash, Tabs, text, WindowChrome } from "./ui";
+import { Ctx, PillState, Section, setRoleLabels, shortHash, Tabs, text, useConfirm, WindowChrome } from "./ui";
 import { LinkedLine } from "./Continue";
 import type { NextDraft } from "./handoff";
 import { filterProjects, lastActivity, restartName } from "./projects";
@@ -83,6 +85,11 @@ const GLYPH: Record<PillState, string> = { running: "●", approval: "◆", fail
 
 /** The sidebar plane (DESIGN_SPEC.md §10): Board with its count, Projects, then Recent and More, both closed at first.
  *  It can be hidden with the button in the toolbar or ⌘\, and the choice is remembered. Its width is too. */
+/** A 16px line glyph in the text colour, hidden from assistive tech: the button's word is what is read. */
+function NavIcon({ d }: { d: string }) {
+  return <svg className="nav-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+}
+
 function Sidebar({ rows, current, busy, view, decisions, looser, today, onBoard, onHome, onPolicy, onUsage, onOpen, onNew, onMemory, onSettings, onHide, width, setWidth }: {
   rows: Overview[] | null; current: string | null; busy: boolean; view: string; decisions: number | null; looser: number; today: string; onBoard: () => void; onHome: () => void; onPolicy: () => void; onUsage: () => void; onOpen: (n: string) => void; onNew: () => void; onMemory: () => void; onSettings: () => void; onHide: () => void; width: number; setWidth: (w: number) => void;
 }) {
@@ -95,8 +102,10 @@ function Sidebar({ rows, current, busy, view, decisions, looser, today, onBoard,
     window.addEventListener("pointerup", up);
     return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
   }, [setWidth]);
-  // The open project first, then the most recently active, four in all.
-  const recent = [...(rows ?? [])].sort((x, y) => (x.name === current ? -1 : y.name === current ? 1 : (y.last_at ?? 0) - (x.last_at ?? 0))).slice(0, 4);
+  // The most recently active projects, six in all, with the open one kept in the list.
+  const recent = (rows ?? []).slice(0, 6);
+  const openOne = current ? (rows ?? []).find((r) => r.name === current) : undefined;
+  if (openOne && !recent.includes(openOne)) recent.push(openOne);
   const here = (v: string) => (view === v ? "page" : undefined);
   return (
     <>
@@ -111,21 +120,19 @@ function Sidebar({ rows, current, busy, view, decisions, looser, today, onBoard,
           <li><button className="nav-item" aria-current={here("policy")} onClick={onPolicy}>Policy{looser > 0 && <span className="nav-count warn" aria-label={`${looser} looser than your defaults`}>! {looser}</span>}</button></li>
         </ul>
         <div className="sidebar-list">
-          {recent.length > 0 && <details className="nav-group">
-            <summary>Recent</summary>
+          {recent.length > 0 && <div className="nav-group">
+            <h2 className="nav-heading">Recent</h2>
             <ul className="nav-list">{recent.map((r) => {
               const st = projectState(r, r.name === current, busy && r.name === current);
               return <li key={r.name}><button className="nav-item" aria-current={view === "project" && r.name === current ? "page" : undefined} title={`${r.name}: ${st.word}`} onClick={() => onOpen(r.name)}><span className="nav-glyph" aria-hidden="true">{GLYPH[st.state] ?? "○"}</span><span className="nav-name">{r.name}</span><span className="vh">, {st.word}</span></button></li>;
             })}</ul>
-          </details>}
-          <details className="nav-group">
-            <summary>More</summary>
-            <ul className="nav-list">
-              <li><button className="nav-item" aria-current={here("new")} onClick={onNew}>New project <kbd>⌘N</kbd></button></li>
-              <li><button className="nav-item" aria-current={here("memory")} onClick={onMemory}>Memory</button></li>
-              <li><button className="nav-item" aria-current={here("settings")} onClick={onSettings}>Settings</button></li>
-            </ul>
-          </details>
+          </div>}
+        </div>
+        {/* Always on screen, on one line above Usage (Nitish, November 27, 2026; docs/issues.md 158). */}
+        <div className="nav-tools">
+          <button className="nav-tool" aria-current={here("new")} onClick={onNew} title="New project (⌘N)"><NavIcon d="M8 3v10M3 8h10" />New</button>
+          <button className="nav-tool" aria-current={here("memory")} onClick={onMemory} title="Memory"><NavIcon d="M4 2.5h8v11l-4-2.5-4 2.5z" />Memory</button>
+          <button className="nav-tool" aria-current={here("settings")} onClick={onSettings} title="Settings"><NavIcon d="M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" />Settings</button>
         </div>
         <button className="nav-item nav-foot" aria-current={here("usage")} onClick={onUsage}>Usage{today && <span className="nav-today">{today}</span>}</button>
       </nav>
@@ -153,6 +160,10 @@ function Project({ onChanged, onRestart, onContinue, openProject, onBoard, onPol
   // The person pressed Stop and the step that was running has not returned yet: it finishes, and nothing new starts.
   const [stopping, setStopping] = useState(false);
   const [msg, setMsg] = useState("");
+  // Set by New project when a file or the plan could not be added, so the project says so once, as it opens.
+  const [created, setCreated] = useState<Created | null>(() => {
+    try { const c = sessionStorage.getItem(CREATED_KEY); sessionStorage.removeItem(CREATED_KEY); return c ? JSON.parse(c) as Created : null; } catch { return null; }
+  });
   const [confirmRestart, setConfirmRestart] = useState(false);
   // The run of the plan's steps, wherever it was started: this page, or the board.
   const [autoRunning, setAutoRunning] = useState(runner.project !== null);
@@ -271,7 +282,8 @@ function Project({ onChanged, onRestart, onContinue, openProject, onBoard, onPol
   useEffect(() => {
     if (!s?.name) return;
     let live = true;
-    api.call<Inbox>("decision_inbox").then((v) => live && setMine(v.items.filter((i) => i.project === s.name))).catch(() => live && setMine([]));
+    // The plan is reviewed and approved right here, under Ready when you are, so it is not sent to the board (159).
+    api.call<Inbox>("decision_inbox").then((v) => live && setMine(v.items.filter((i) => i.project === s.name && i.kind !== "plan"))).catch(() => live && setMine([]));
     return () => { live = false; };
   }, [s?.name, s?.gate, s?.artifacts.length, s?.policy?.pending.length]);
 
@@ -323,6 +335,17 @@ function Project({ onChanged, onRestart, onContinue, openProject, onBoard, onPol
         <div className="notice error" role="alert">
           <p>{msg}</p>
           <button className="ghost dismiss" onClick={() => setMsg("")}>Dismiss</button>
+        </div>
+      )}
+      {created && created.project === s.name && (
+        <div className="notice warn created-note" role="status">
+          <div>
+            <p><span className="ok-word"><span aria-hidden="true">✓ </span>Project created.</span> {created.skipped.length > 0 ? (created.skipped.length === 1 ? "One thing could not be added:" : `${created.skipped.length} things could not be added:`) : ""}</p>
+            {created.skipped.length > 0 && <ul>{created.skipped.map((k) => <li key={k.name + k.reason}>{k.reason}</li>)}</ul>}
+            {created.note && <p>{created.note}</p>}
+            <p className="muted small">Add more under Sources at any time.</p>
+          </div>
+          <button className="ghost dismiss" onClick={() => setCreated(null)}>Dismiss</button>
         </div>
       )}
 
@@ -404,11 +427,19 @@ function AllProjectsCost() {
   );
 }
 
-function Home({ rows, archived, err, note, running, onNew, onOpen, onArchive, onRestore }: { rows: Overview[] | null; archived: Overview[]; err: string; note: string; running: boolean; onNew: () => void; onOpen: (n: string) => void; onArchive: (n: string) => void; onRestore: (n: string) => void }) {
+function Home({ rows, archived, err, note, running, onNew, onSample, onOpen, onArchive, onRestore, onDelete, onDeleteMany }: { rows: Overview[] | null; archived: Overview[]; err: string; note: string; running: boolean; onNew: () => void; onSample: () => void; onOpen: (n: string) => void; onArchive: (n: string) => void; onRestore: (n: string) => void; onDelete: (n: string) => void; onDeleteMany: (names: string[]) => void }) {
   const [query, setQuery] = useState("");
+  const [ask, asking] = useConfirm();
   const shown = filterProjects(rows ?? [], query);
+  const confirmDelete = (name: string) => ask({
+    title: `Delete ${name}?`,
+    line: "This permanently deletes the project folder, its brief, sources, results, and exports from this Mac. This cannot be undone.",
+    action: "Delete permanently",
+    run: () => onDelete(name),
+  });
   return (
     <div className="content-inner home">
+      {asking}
       <Toolbar title="Projects" />
       {api.mocked && <p className="notice preview-note">Design preview · Sample projects and results. No real AI calls.</p>}
       {err && <p className="notice error" role="alert">{err}</p>}
@@ -424,7 +455,10 @@ function Home({ rows, archived, err, note, running, onNew, onOpen, onArchive, on
             <li>Nothing is posted, deleted or installed without asking you first.</li>
             <li>You see the plan, the models and the cost limit before anything runs.</li>
           </ul>
-          <button className="primary" onClick={onNew}>Start a project <kbd>⌘N</kbd></button>
+          <div className="actions tight">
+            <button className="primary" onClick={onNew}>Start a project <kbd>⌘N</kbd></button>
+            <button disabled={running} onClick={onSample}>Explore sample project</button>
+          </div>
         </section>
       )}
       {rows && rows.length > 0 && (
@@ -445,6 +479,7 @@ function Home({ rows, archived, err, note, running, onNew, onOpen, onArchive, on
                 <div className="actions tight">
                   <button onClick={() => onOpen(r.name)} title={i < 9 ? `Open ${r.name} (⌘${i + 1})` : undefined}>Open</button>
                   <button className="quiet" disabled={running} title={running ? "Finish or stop the current work first" : undefined} onClick={() => onArchive(r.name)}>Archive</button>
+                  <button className="quiet" disabled={running} title={running ? "Finish or stop the current work first" : "Permanently delete this project folder from your Mac"} onClick={() => confirmDelete(r.name)}>Delete</button>
                 </div>
               </Section>
             );
@@ -463,11 +498,24 @@ function Home({ rows, archived, err, note, running, onNew, onOpen, onArchive, on
         {archived.length > 0 && (
         <details className="archived-projects">
           <summary>Archived <span className="meta">{archived.length}</span></summary>
+          {archived.length >= 2 && (
+            <div className="actions tight">
+              <button className="quiet" disabled={running} onClick={() => ask({
+                title: `Delete all ${archived.length} archived projects?`,
+                line: `This permanently deletes all ${archived.length} archived project folders and their files from this Mac. Active projects are untouched. This cannot be undone.`,
+                action: `Delete all ${archived.length}`,
+                run: () => onDeleteMany(archived.map((r) => r.name)),
+              })}>Delete all archived</button>
+            </div>
+          )}
           <ul className="project-list" aria-label="Archived projects">
             {archived.map((r) => (
               <li key={r.name} className="project-row archived-row">
                 <span className="run-text"><strong>{r.name}</strong><span className="meta">{r.brief || "No brief"}</span></span>
-                <button className="ghost" aria-label={`Restore ${r.name}`} onClick={() => onRestore(r.name)}>Restore</button>
+                <span className="actions tight">
+                  <button className="ghost" aria-label={`Restore ${r.name}`} onClick={() => onRestore(r.name)}>Restore</button>
+                  <button className="quiet" disabled={running} aria-label={`Delete ${r.name}`} onClick={() => confirmDelete(r.name)}>Delete</button>
+                </span>
               </li>
             ))}
           </ul>
@@ -502,6 +550,9 @@ export default function App() {
     api.call<Info>("app_info").then((i) => { if (i.stress_mode) setStress(true); }).catch(() => undefined);
   }, []);
   const [splash, setSplash] = useState(!stress);
+  // Whether the current terms were agreed to on this Mac. Null while it is being read.
+  const [agreed, setAgreed] = useState<boolean | null>(null);
+  useEffect(() => { api.call<boolean>("terms_agreed").then(setAgreed).catch(() => setAgreed(false)); }, []);
   const [view, setView] = useState<View>({ k: "board" });
   const [attention, setAttention] = useState<AttentionStatus | null>(null);
   const [attentionError, setAttentionError] = useState("");
@@ -519,19 +570,23 @@ export default function App() {
       } catch { if (!disposed) setAttentionError("Decision alerts could not be checked. Open the inbox to review pending work."); }
       finally { checking = false; }
     };
-    void check(); const timer = window.setInterval(() => void check(), 3000);
-    return () => { disposed = true; window.clearInterval(timer); };
+    void check();
+    const timer = window.setInterval(() => void check(), 3000);
+    window.addEventListener("bff:attention", check);
+    return () => { disposed = true; window.clearInterval(timer); window.removeEventListener("bff:attention", check); };
   }, []);
   const content = useRef<HTMLElement>(null);
   useLayoutEffect(() => { content.current?.scrollTo(0, 0); }, [view]);
   const [presenting, setPresenting] = useState(false);
   const [allRows, setRows] = useState<Overview[] | null>(null);
-  const rows = useMemo(() => allRows?.filter((r) => !r.archived) ?? null, [allRows]);
+  // Most recent activity first, in Projects, the sidebar and the ⌘1 to ⌘9 shortcuts (docs/issues.md 158).
+  const rows = useMemo(() => allRows?.filter((r) => !r.archived).sort((x, y) => (y.last_at ?? 0) - (x.last_at ?? 0)) ?? null, [allRows]);
   const archived = useMemo(() => allRows?.filter((r) => r.archived) ?? [], [allRows]);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [running, setRunning] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalView | null>(null);
   const [width, setWidthState] = useState<number | null>(savedWidth());
   const setWidth = useCallback((w: number) => { setWidthState(w); try { localStorage.setItem(WIDTH_KEY, String(w)); } catch { /* not kept */ } }, []);
   const [hidden, setHiddenState] = useState(savedHidden());
@@ -598,10 +653,55 @@ export default function App() {
     setView({ k: "project", name: n });
     return true;
   }, []);
+  const openSample = useCallback(async () => {
+    try {
+      const name = await api.call<string>("create_sample_project");
+      reload();
+      window.dispatchEvent(new Event("bff:attention"));
+      setRefusal("");
+      setView({ k: "project", name });
+    } catch (e) {
+      setRefusal(text(e));
+    }
+  }, [reload]);
+
   const current = view.k === "project" ? view.name : null;
   const setArchived = useCallback(async (command: "archive_project" | "restore_project", name: string, done: string) => {
     try { await api.call(command, { name }); setNote(done); reload(); }
     catch (e) { setNote(""); setErr(text(e)); }
+  }, [reload]);
+
+  const deleteProject = useCallback(async (name: string) => {
+    try {
+      await api.call("delete_project", { name });
+      setErr("");
+      setNote(`${name} was permanently deleted from this Mac.`);
+      reload();
+    } catch (e) {
+      setNote("");
+      setErr(text(e));
+    }
+  }, [reload]);
+
+  const deleteManyProjects = useCallback(async (names: string[]) => {
+    let removed = 0;
+    const failed: string[] = [];
+    for (const name of names) {
+      try {
+        await api.call("delete_project", { name });
+        removed += 1;
+      } catch (e) {
+        failed.push(`${name}: ${text(e)}`);
+      }
+    }
+    reload();
+    if (failed.length > 0) {
+      setErr(failed.join("; "));
+      setNote(removed > 0 ? `Deleted ${removed} ${removed === 1 ? "project" : "projects"}.` : "");
+    } else if (removed > 0) {
+      setErr("");
+      setNote(`Permanently deleted ${removed} archived ${removed === 1 ? "project" : "projects"}.`);
+    }
   }, [reload]);
 
   // G then B, P, O or U goes to Board, Projects, Policy or Usage (DESIGN_SPEC.md §11). Not while typing.
@@ -642,15 +742,21 @@ export default function App() {
       { id: "policy", group: "Actions", label: "Policy", run: () => setView({ k: "policy" }) },
       { id: "usage", group: "Actions", label: "Usage", run: () => setView({ k: "usage" }) },
       { id: "new", group: "Actions", label: "New project", hint: "⌘N", run: () => setView({ k: "new" }) },
+      { id: "sample", group: "Actions", label: "Explore sample project", run: () => void openSample() },
       { id: "settings", group: "Actions", label: "Open settings", run: () => setView((v) => ({ k: "settings", back: v })) },
+      { id: "faq", group: "Actions", label: "FAQs & Help (offline)", run: () => setLegalDoc("faq") },
+      { id: "terms", group: "Actions", label: "Read Terms of Service", run: () => setLegalDoc("terms") },
+      { id: "privacy", group: "Actions", label: "Read Privacy Policy", run: () => setLegalDoc("privacy") },
       ...(rows ?? []).map((r, i) => ({ id: `p-${r.name}`, group: "Projects" as const, label: r.name, hint: i < 9 ? `⌘${i + 1}` : undefined, run: () => void openProject(r.name) })),
     ];
     if (current) for (const t of TABS) list.push({ id: `t-${t.id}`, group: "Sections", label: `${t.label} of ${current}`, run: () => window.dispatchEvent(new CustomEvent("bff:tab", { detail: t.id })) });
     return list;
-  }, [rows, current, openProject]);
+  }, [rows, current, openProject, openSample]);
 
   if (stress) return <div className="content"><main className="content-inner"><Stress /></main></div>;
   if (splash) return <Splash onDone={done} />;
+  if (agreed === null) return null;
+  if (!agreed) return <Terms onAgreed={() => setAgreed(true)} />;
   const quiet = async (f: () => Promise<unknown>) => { try { await f(); } catch { /* the panel shows its own error */ } };
   return (
     <div className={`shell${hidden ? " no-sidebar" : ""}`} style={width === null ? undefined : { "--sidebar-w": `${width}px` } as React.CSSProperties}>
@@ -660,18 +766,19 @@ export default function App() {
       <main className={`content${view.k === "board" ? " content-board" : ""}`} id="main-content" tabIndex={-1} ref={content}>
         {refusal && <div className="attention-strip" role="alert"><span>{refusal}</span><button className="ghost" onClick={() => setRefusal("")}>Dismiss</button></div>}
         {view.k !== "board" && (attentionError || attention?.last_error || attention?.errors || (hidden && !!attention?.count)) ? <div className="attention-strip" role="status"><span>{attentionError || attention?.last_error || (attention?.errors ? "Some project decisions could not be read." : `${needInput(attention?.count ?? 0)}.`)}</span><button className="ghost" onClick={() => setView({ k: "board" })}>Open the board</button></div> : null}
-        {view.k === "board" && <div className="board-page"><Toolbar title="Board" /><Board empty={rows !== null && rows.length === 0} onNew={() => setView({ k: "new" })} onProjects={() => setView({ k: "home" })} onOpen={(item: DecisionItem, tab) => { try { sessionStorage.setItem("sproutcrew:decision", JSON.stringify(item)); if (tab) sessionStorage.setItem("sproutcrew:tab", tab); } catch { /* no storage */ } void openProject(item.project).then((opened) => { if (!opened) try { sessionStorage.removeItem("sproutcrew:decision"); } catch { /* no storage */ } }); }} /></div>}
+        {view.k === "board" && <div className="board-page"><Toolbar title="Board" /><Board empty={rows !== null && rows.length === 0} onNew={() => setView({ k: "new" })} onSample={() => void openSample()} onProjects={() => setView({ k: "home" })} onOpen={(item: DecisionItem, tab) => { try { sessionStorage.setItem("sproutcrew:decision", JSON.stringify(item)); if (tab) sessionStorage.setItem("sproutcrew:tab", tab); } catch { /* no storage */ } void openProject(item.project).then((opened) => { if (!opened) try { sessionStorage.removeItem("sproutcrew:decision"); } catch { /* no storage */ } }); }} /></div>}
         {view.k === "policy" && <div className="content-inner"><Toolbar title="Policy" /><PolicyPage running={runnerOn} onOpen={(n) => void openProject(n)} onSaved={reload} /></div>}
         {view.k === "usage" && <div className="content-inner"><Toolbar title="Usage" /><UsagePage onOpen={(n) => void openProject(n)} /></div>}
-        {view.k === "home" && <Home rows={rows} archived={archived} err={err} note={note} running={running} onNew={() => setView({ k: "new" })} onOpen={openProject} onArchive={(n) => void setArchived("archive_project", n, `${n} is archived. Its work is kept, and you can restore it below.`)} onRestore={(n) => void setArchived("restore_project", n, `${n} is back in your projects.`)} />}
+        {view.k === "home" && <Home rows={rows} archived={archived} err={err} note={note} running={running} onNew={() => setView({ k: "new" })} onSample={() => void openSample()} onOpen={openProject} onArchive={(n) => void setArchived("archive_project", n, `${n} is archived. Its work is kept, and you can restore it below.`)} onRestore={(n) => void setArchived("restore_project", n, `${n} is back in your projects.`)} onDelete={(n) => void deleteProject(n)} onDeleteMany={(ns) => void deleteManyProjects(ns)} />}
         {view.k === "new" && <div className="content-inner"><Toolbar title="New project" /><NewProject key={view.next?.from ?? "new"} next={view.next} nextName={view.nextName} taken={(allRows ?? []).map((r) => r.name)} onOpen={openProject} onBack={() => { if (view.next) void openProject(view.next.from); else setView({ k: "home" }); }} /></div>}
         {view.k === "restart" && <div className="content-inner"><Toolbar title="Start over" /><NewProject key={view.seed.from} restart={view.seed} taken={(allRows ?? []).map((r) => r.name)} onOpen={openProject} onBack={() => void openProject(view.seed.from)} /></div>}
-        {view.k === "memory" && <div className="content-inner"><Toolbar title="Memory" /><Memory project={view.back.k === "project" ? view.back.name : null} onProject={() => { if (view.back.k === "project") { try { sessionStorage.setItem("sproutcrew:tab", "material"); } catch { /* no storage */ } setView(view.back); } }} /></div>}
+        {view.k === "memory" && <div className="content-inner"><Toolbar title="Memory" /><Memory project={view.back.k === "project" ? view.back.name : null} projects={(rows ?? []).map((r) => r.name)} onProject={() => { if (view.back.k === "project") { try { sessionStorage.setItem("sproutcrew:tab", "material"); } catch { /* no storage */ } setView(view.back); } }} onOpenProject={(name) => { try { sessionStorage.setItem("sproutcrew:tab", "material"); } catch { /* no storage */ } void openProject(name); }} /></div>}
         {view.k === "settings" && <div className="content-inner"><Toolbar title="Settings" /><Settings busy="" guard={quiet} presenting={presenting} setPresenting={setPresenting} onBack={() => setView(view.back)} /></div>}
         {view.k === "project" && <Project key={view.name} onBoard={() => setView({ k: "board" })} onPolicy={() => setView({ k: "policy" })} onChanged={onChanged} openProject={(n) => void openProject(n)} onContinue={(next) => setView({ k: "new", next, nextName: restartName(next.from, (rows ?? []).map((r) => r.name), next.kind === "app_development" ? "app" : "next") })} onRestart={(s) => { setView({ k: "restart", seed: { from: s.name, name: restartName(s.name, (allRows ?? []).map((row) => row.name)), brief: s.brief, sources: s.sources } }); }} />}
       </main>
       </RunContext.Provider>
       {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}
+      {legalDoc && <LegalDialog kind={legalDoc} onClose={() => setLegalDoc(null)} />}
     </div>
   );
 }

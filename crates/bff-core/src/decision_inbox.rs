@@ -16,6 +16,37 @@ pub struct Item {
     /// The step's title, so a card names the step in words and not by its id.
     #[serde(default)]
     pub step_title: String,
+    /// When the item came to need the person, in seconds: the latest journal event about it, so the board can list
+    /// the newest first. A plan counts from its last change; anything else from the last event of its step, or of
+    /// the project when no event names the step.
+    #[serde(default)]
+    pub at: u64,
+}
+
+/// The time of the latest event about `row`, as `Item::at` describes it.
+fn since(events: &[crate::journal::Event], row: &Item) -> u64 {
+    if row.kind == "plan" {
+        if let Some(e) = events.iter().rev().find(|e| e.kind.starts_with("plan.")) {
+            return e.at;
+        }
+    }
+    let mut stage_of: std::collections::BTreeMap<&str, &str> = Default::default();
+    let mut latest = None;
+    for e in events {
+        let task = e.payload["task"].as_str().unwrap_or_default();
+        if let Some(st) = e.payload["stage"].as_str() {
+            if !task.is_empty() {
+                stage_of.insert(task, st);
+            }
+        }
+        let stage = e.payload["stage"]
+            .as_str()
+            .or_else(|| stage_of.get(task).copied());
+        if stage == Some(row.stage.as_str()) {
+            latest = Some(e.at);
+        }
+    }
+    latest.or(events.last().map(|e| e.at)).unwrap_or(0)
 }
 
 pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
@@ -40,6 +71,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: first.clone(),
             id: "plan".into(),
@@ -55,6 +87,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: stage.into(),
             id: id.into(),
@@ -90,6 +123,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
                     rows.push(Item {
                         revision: String::new(),
                         step_title: String::new(),
+                        at: 0,
                         project: project.into(),
                         stage: stage.clone(),
                         id: format!("{name}:{id}"),
@@ -122,6 +156,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: draft.stage,
             id: draft.task.clone(),
@@ -139,6 +174,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: first.clone(),
             id: w.id.clone(),
@@ -156,6 +192,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: first.clone(),
             id: proposal.id.clone(),
@@ -174,6 +211,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage,
             id: "questions".into(),
@@ -191,6 +229,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: stage.clone(),
             id: format!("blocked-{stage}"),
@@ -207,6 +246,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: stage.clone(),
             id: format!("failed-{stage}"),
@@ -232,6 +272,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: after.unwrap_or(first.clone()),
             id: "stopped".into(),
@@ -253,6 +294,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: d.note_steps.first().cloned().unwrap_or(first.clone()),
             id: "details".into(),
@@ -268,6 +310,7 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         rows.push(Item {
             revision: String::new(),
             step_title: String::new(),
+            at: 0,
             project: project.into(),
             stage: plan
                 .stages
@@ -282,8 +325,10 @@ pub fn collect(project: &str, studio: &Studio) -> Result<Vec<Item>, String> {
         });
     }
     let revision = studio.approval_hash()?;
+    let events = studio.journal.events()?;
     for row in &mut rows {
         row.revision = revision.clone();
+        row.at = since(&events, row);
         row.step_title = plan
             .stages
             .iter()

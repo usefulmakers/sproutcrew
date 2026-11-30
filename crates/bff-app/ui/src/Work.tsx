@@ -1,5 +1,5 @@
 import CodeReview from "./CodeReview";
-import { capStop, heldStop, plainWhy } from "./failures";
+import { capStop, heldStop, plainWhy, refusedKey } from "./failures";
 import ActionPolicy from "./Policy";
 import { useEffect, useState } from "react";
 import { runner } from "./runner";
@@ -15,7 +15,8 @@ import FinalFiles, { SecondCheckResult } from "./FinalFiles";
 import { Skeleton } from "./Gate";
 import Shape from "./Shape";
 import StepModels from "./StepModels";
-import ModelPicker from "./ModelPicker";
+import { Choice, CrewPicker, useCrewData } from "./CrewPicker";
+import { optionFor } from "./crew";
 import { useEstimate } from "./Preflight";
 import ReviewBoard from "./ReviewBoard";
 import Questions from "./Questions";
@@ -157,6 +158,7 @@ function Checks({ ctx, st, onPick }: { ctx: Ctx; st: Stage; onPick: (id: string)
  *  account, or another try once a short wait is over. Choosing a model changes the plan, so it is approved again. */
 function StepFailed({ ctx, st, why, kind, earlier, onTalk }: { ctx: Ctx; st: Stage; why: string; kind?: string; earlier: boolean; onTalk: () => void }) {
   const [picking, setPicking] = useState(false);
+  const { data: crewData } = useCrewData();
   const wait = kind === "per_minute" || kind === "upstream_busy" ? 60 : 0;
   const [left, setLeft] = useState(wait);
   useEffect(() => {
@@ -169,13 +171,37 @@ function StepFailed({ ctx, st, why, kind, earlier, onTalk }: { ctx: Ctx; st: Sta
   const current = plan ? modelOf(plan.team, st) : undefined;
   const openrouter = (current?.route ?? "R12") === "R12";
   const limit = !!kind;
-  const choose = (model: string) => {
-    setPicking(false);
+  // The steps still to run on the same model as this one, which a new model for this step may replace too (157).
+  const [also, setAlso] = useState<{ choice: Choice; ids: string[] } | null>(null);
+  const save = (choice: Choice, ids: string[]) => {
+    setAlso(null);
     if (!plan || !current) return;
-    const stages = plan.stages.map((x) => (x.id === st.id ? { ...x, uses: { route: current.route, model, effort: current.effort } } : x));
+    const stages = plan.stages.map((x) => {
+      if (!ids.includes(x.id)) return x;
+      const m = modelOf(plan.team, x) ?? current;
+      return { ...x, uses: { route: choice[0], model: choice[1], effort: m.effort } };
+    });
     void ctx.guard(() => api.call("save_plan", { plan: { ...plan, stages } }));
   };
+  const choose = (choice: Choice) => {
+    setPicking(false);
+    if (!plan || !current) return;
+    const done = new Set(ctx.s.artifacts.map((a) => a.name));
+    const others = plan.stages.filter((x) => x.id !== st.id && x.id !== "web_research" && !done.has(x.id) && (() => { const m = modelOf(plan.team, x); return m?.route === current.route && m?.model === current.model; })()).map((x) => x.id);
+    if (others.length) setAlso({ choice, ids: others });
+    else save(choice, [st.id]);
+  };
   const retry = () => ctx.guard(() => api.run("run_stage", { engine: ctx.engine, stageId: st.id }, ctx.track));
+  if (refusedKey(why)) {
+    // Held only until a working key is saved. Nothing was charged for the refused request.
+    return (
+      <div className="notice error step-failed" role="alert">
+        <p><strong>This step did not finish, and all AI work is on hold.</strong> {plainWhy(why)}</p>
+        <p className="muted small">Save a working key for {refusedKey(why)} in Settings, under AI connections. AI work goes on as soon as the key is accepted. Then run this step again.</p>
+        <div className="actions tight"><button onClick={() => void retry()}>Try again</button></div>
+      </div>
+    );
+  }
   if (heldStop(why) && capStop(why)) {
     // Approving a higher cap in Usage lifts this hold at once; no restart is needed (Q2-B10).
     return (
@@ -204,13 +230,32 @@ function StepFailed({ ctx, st, why, kind, earlier, onTalk }: { ctx: Ctx; st: Sta
     <div className="notice error step-failed" role="alert">
       <p>{limit ? why : `This step did not finish. ${plainWhy(why)}`}{earlier ? " The result below is from an earlier run." : ""}</p>
       <div className="actions tight">
-        {openrouter && <button onClick={() => setPicking(true)}>Choose another model</button>}
+        {current && crewData && <button onClick={() => setPicking(true)}>Choose another model</button>}
         {openrouter && (kind === "out_of_credits" || kind === "daily_cap") && <button className="ghost" onClick={() => void api.call("open_link", { link: "R12-credits" }).catch(() => undefined)}>Add credit ↗</button>}
         <button className="ghost" disabled={left > 0 || ctx.s.gate !== "allowed" || !!ctx.busy} onClick={retry}>{left > 0 ? `Try again in ${left}s` : "Try again"}</button>
         {!limit && <button className="ghost" onClick={onTalk}>Ask for a change</button>}
       </div>
-      {openrouter && <p className="muted small">A new model changes the plan, so you approve it again before the step runs.</p>}
-      {picking && current && <ModelPicker side={(ctx.s.role_info?.[st.owner_role]?.side ?? "writing") === "checking" ? "checking" : "writing"} value={current.model} onClose={() => setPicking(false)} onPick={choose} />}
+      {current && <p className="muted small">A new model changes the plan, so you approve it again before the step runs.</p>}
+      {also && current && (
+        <div className="also-steps" role="group" aria-label="Change other steps too">
+          <p>{also.ids.length === 1 ? "One other step still to run uses" : `${also.ids.length} other steps still to run use`} <span className="mono">{current.model}</span>. Use <span className="mono">{also.choice[1]}</span> for {also.ids.length === 1 ? "it" : "them"} too?</p>
+          <div className="actions tight">
+            <button onClick={() => save(also.choice, [st.id, ...also.ids])}>Change all {also.ids.length + 1} steps</button>
+            <button className="ghost" onClick={() => save(also.choice, [st.id])}>Only this step</button>
+            <button className="ghost" onClick={() => setAlso(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {picking && current && crewData && (
+        <CrewPicker
+          data={crewData}
+          role={(ctx.s.role_info?.[st.owner_role]?.side ?? "writing") === "checking" ? "checks" : "writes"}
+          value={[current.route, current.model, current.effort]}
+          other={optionFor(crewData.options, "", "")}
+          onClose={() => setPicking(false)}
+          onUse={choose}
+        />
+      )}
     </div>
   );
 }

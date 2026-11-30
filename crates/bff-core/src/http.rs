@@ -216,31 +216,6 @@ impl Transport for HttpClient {
     }
 }
 
-impl crate::google_docs::FormPost for HttpClient {
-    fn post_form(&mut self, url: &str, fields: &[(&str, &str)]) -> Result<(u16, String), String> {
-        let body = fields
-            .iter()
-            .map(|(k, v)| {
-                format!(
-                    "{}={}",
-                    crate::google_docs::encode(k),
-                    crate::google_docs::encode(v)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("&");
-        self.read(
-            url,
-            "POST",
-            &[(
-                "Content-Type".into(),
-                "application/x-www-form-urlencoded".into(),
-            )],
-            Some(&body),
-        )
-    }
-}
-
 impl crate::writes::WriteTransport for HttpClient {
     fn send(
         &mut self,

@@ -14,6 +14,10 @@ use std::collections::BTreeMap;
 /// widely, so the maximum is the figure to rely on.
 const TYPICAL_INPUT: f64 = 0.25;
 const TYPICAL_OUTPUT: f64 = 0.5;
+/// The most output one step typically uses, thinking included. The test runs to November 27, 2026 wrote answers of
+/// 75 to about 5,200 tokens, and models that think used more than 8,000 before writing (docs/issues.md 162). The
+/// worst case still counts the whole limit.
+const TYPICAL_OUTPUT_CAP: f64 = 16_000.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Estimate {
@@ -37,6 +41,9 @@ pub struct Estimate {
     pub tokens_left: Option<u64>,
     /// True when the plan could need more tokens than are left under the cap (Q2-B9).
     pub tokens_short: bool,
+    /// Steps that run on a ChatGPT plan through Codex. The plan card warns that Codex may not report its credit
+    /// balance, and that such a step still runs (docs/issues.md 152).
+    pub chatgpt_plan_steps: usize,
 }
 
 impl Estimate {
@@ -88,6 +95,7 @@ pub fn estimate(
     let mut est = Some(0.0);
     let mut max = Some(0.0);
     let mut tokens = 0u64;
+    let mut chatgpt = 0;
     for stage in &plan.stages {
         let (route, model) = match &stage.uses {
             Some(u) => (u.route.as_str(), u.model.as_str()),
@@ -104,18 +112,26 @@ pub fn estimate(
             Some((_, n)) => *n += 1,
             None => models.push((model.to_string(), 1)),
         }
+        if route == "R1" {
+            chatgpt += 1;
+        }
         if route == "R12" && is_free(model) {
             free_requests += 1;
         }
         let cfg = routes.get(route);
+        // The output this step can ask for: the route's bound, or less when the model allows less.
+        let out_bound = |b: &crate::apiroute::Bounds| match (route, catalog) {
+            ("R12", Some(c)) => c.output_for(model, b.max_output_tokens),
+            _ => b.max_output_tokens,
+        };
         if let Some(c) = cfg.filter(|c| c.token_mode) {
-            tokens += (c.bounds.max_input_tokens as f64 * TYPICAL_INPUT) as u64
-                + c.bounds.max_output_tokens;
+            tokens +=
+                (c.bounds.max_input_tokens as f64 * TYPICAL_INPUT) as u64 + out_bound(&c.bounds);
         }
         let cost = price(route, model, cfg, catalog).zip(cfg.map(|c| c.bounds));
         match cost {
             Some(((input, output), b)) => {
-                let (i, o) = (b.max_input_tokens as f64, b.max_output_tokens as f64);
+                let (i, o) = (b.max_input_tokens as f64, out_bound(&b) as f64);
                 // A web step on OpenRouter also pays for its one search.
                 let search = if route == "R12" && crate::workflows::uses_web(&stage.owner_role) {
                     crate::apiroute::OPENROUTER_SEARCH_USD
@@ -124,7 +140,9 @@ pub fn estimate(
                 };
                 max = max.map(|m| m + (input * i + output * o) / 1_000_000.0 + search);
                 est = est.map(|e| {
-                    e + (input * i * TYPICAL_INPUT + output * o * TYPICAL_OUTPUT) / 1_000_000.0
+                    e + (input * i * TYPICAL_INPUT
+                        + output * (o * TYPICAL_OUTPUT).min(TYPICAL_OUTPUT_CAP))
+                        / 1_000_000.0
                         + search
                 });
             }
@@ -145,6 +163,7 @@ pub fn estimate(
         estimated_tokens: tokens,
         tokens_left: None,
         tokens_short: false,
+        chatgpt_plan_steps: chatgpt,
     }
 }
 
@@ -190,7 +209,6 @@ mod tests {
             ],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         }
     }
 
@@ -225,6 +243,7 @@ mod tests {
             output_per_mtok: o,
             free: false,
             sees_images: false,
+            max_output: None,
         };
         Saved {
             fetched_at: 0,
@@ -280,6 +299,21 @@ mod tests {
             (Some(45_000), true)
         );
         assert!(!e.against_token_cap(46_000).tokens_short);
+    }
+
+    #[test]
+    fn steps_on_a_chatgpt_plan_are_counted_for_the_credit_warning() {
+        let p = plan(
+            vec![
+                stage("a", "writer", Some(("R1", "gpt-6-luna"))),
+                stage("b", "writer", Some(("R2", "claude-haiku-5-5"))),
+                stage("c", "reviewer", None),
+            ],
+            "anthropic/claude-haiku-5.5",
+            "mistralai/mistral-small-2603",
+        );
+        let e = estimate(&p, &routes(), Some(&catalog()), None);
+        assert_eq!(e.chatgpt_plan_steps, 1);
     }
 
     #[test]

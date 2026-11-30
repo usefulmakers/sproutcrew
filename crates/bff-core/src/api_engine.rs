@@ -4,7 +4,9 @@
 //! from the credential store at the moment of sending. The transport is injected: this build has none that
 //! reaches the network, so nothing here makes a call by itself.
 
-use crate::apiroute::{actual_micro, build, parse, Bounds, CostBasis, Job, Prices, Provider};
+use crate::apiroute::{
+    actual_micro, build, parse, token_split, Bounds, CostBasis, Job, Prices, Provider, TokenSplit,
+};
 use crate::connector::Credentials;
 use crate::engine::{not_this_route, Engine, Request, ReviewRun, WorkerResult, ARTIFACT_FILE};
 use crate::meters::{Entry, Meter, Status};
@@ -93,12 +95,18 @@ pub struct ApiEngine {
     endpoint: Option<String>,
     /// Which models can see pictures. See [`ApiEngine::with_image_models`].
     sees_images: Option<SeesImages>,
+    /// Each model's own output limit. See [`ApiEngine::with_output_limits`].
+    output_limit: Option<OutputLimit>,
     /// Catalogue prices for the project's dollar limit, when this route has one. See [`ApiEngine::with_project_limit`].
     project_prices: Option<PriceOf>,
+    /// Told when the provider refuses the key, so the route can be shown as needing to be connected again.
+    on_refused: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Whether a model can read pictures.
 pub type SeesImages = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+/// A model's own output limit in tokens, when known.
+pub type OutputLimit = std::sync::Arc<dyn Fn(&str) -> Option<u64> + Send + Sync>;
 
 /// A model's price in dollars per million tokens, input then output, or `None` when it is not known.
 pub type PriceOf = std::sync::Arc<dyn Fn(&str) -> Option<(f64, f64)> + Send + Sync>;
@@ -219,9 +227,11 @@ impl ApiEngine {
                 true
             }),
             project_prices: None,
+            on_refused: None,
             no_retention: false,
             endpoint: None,
             sees_images: None,
+            output_limit: None,
         }
     }
 
@@ -277,6 +287,12 @@ impl ApiEngine {
         self
     }
 
+    /// Calls `tell` when the provider refuses the key (401 or 403), before the failure is returned.
+    pub fn with_refusal_hook(mut self, tell: std::sync::Arc<dyn Fn() + Send + Sync>) -> ApiEngine {
+        self.on_refused = Some(tell);
+        self
+    }
+
     /// Attaches a step's pictures to requests for the models this says can see images.
     pub fn with_image_models(
         mut self,
@@ -284,6 +300,22 @@ impl ApiEngine {
     ) -> ApiEngine {
         self.sees_images = Some(f);
         self
+    }
+
+    /// Holds each request to the model's own output limit when it is below the route's bound, so a model that
+    /// allows 16,384 is not asked for 100,000 (docs/issues.md 162). The hold and the request use the lower figure.
+    pub fn with_output_limits(mut self, f: OutputLimit) -> ApiEngine {
+        self.output_limit = Some(f);
+        self
+    }
+
+    /// The route's bounds, with the output held to the model's own limit when that is lower.
+    fn bounds_for(&self, model: &str) -> Bounds {
+        let mut b = self.bounds;
+        if let Some(most) = self.output_limit.as_ref().and_then(|f| f(model)) {
+            b.max_output_tokens = b.max_output_tokens.min(most.max(1));
+        }
+        b
     }
 
     /// The base address requests go to, for the person's own service.
@@ -326,6 +358,26 @@ struct Outcome {
     usage: Vec<Entry>,
     /// Pages a web search used, as the provider reported them.
     cited: Vec<crate::apiroute::Citation>,
+}
+
+/// One answer's input, output and thinking tokens as records, each only when the provider reported it.
+fn split_entries(step: &str, model: &str, s: TokenSplit) -> Vec<Entry> {
+    [
+        (Meter::InputTokens, s.input),
+        (Meter::OutputTokens, s.output),
+        (Meter::ThinkingTokens, s.thinking),
+    ]
+    .into_iter()
+    .filter_map(|(meter, v)| {
+        Some(Entry {
+            step: step.to_string(),
+            meter,
+            value: Some(v? as f64),
+            status: Status::Reported,
+            detail: model.to_string(),
+        })
+    })
+    .collect()
 }
 
 fn entries(
@@ -452,7 +504,7 @@ impl ApiEngine {
         let worst = match project_worst_case(
             req.model,
             &prices,
-            &self.bounds,
+            &self.bounds_for(req.model),
             system,
             prompt,
             web_search,
@@ -540,7 +592,7 @@ impl ApiEngine {
             },
             endpoint: self.endpoint.clone(),
         };
-        let built = match build(self.provider, &job, &self.bounds, &self.prices) {
+        let built = match build(self.provider, &job, &self.bounds_for(req.model), &self.prices) {
             Ok(b) => b,
             Err(crate::apiroute::Refusal::CannotKeepNothing(what)) => {
                 return (
@@ -638,9 +690,16 @@ impl ApiEngine {
         }
         let note = match status {
             200..=299 => None,
-            401 | 403 => Some(format!(
-                "billing route stop: the API key was refused (status {status})"
-            )),
+            401 | 403 => {
+                if let Some(tell) = &self.on_refused {
+                    tell();
+                }
+                Some(format!(
+                    "{} by {} (status {status})",
+                    crate::connections::REFUSED_NOTE,
+                    self.provider.name()
+                ))
+            }
             500..=599 => Some(format!("the API is unavailable (status {status})")),
             _ => Some(format!("the API answered status {status}")),
         };
@@ -657,16 +716,17 @@ impl ApiEngine {
             self.book_release(&key_name);
             return (fail(req.step, req.model, n), None);
         }
+        // Read from every answer that came back, so an unusable one's tokens are known too (docs/issues.md 163).
+        let split = split_entries(req.step, req.model, token_split(self.provider, &body));
         let parsed = match parse(self.provider, &body) {
             Ok(p) => p,
             Err(e) => {
                 // The call was made and may have been billed, so it is charged at its worst case.
                 let _ = self.allowance.settle(METER, &key_name, Charge::Unknown);
                 self.book_settle(&key_name, None);
-                return (
-                    fail(req.step, req.model, format!("the answer was unusable: {e}")),
-                    None,
-                );
+                let mut failed = fail(req.step, req.model, format!("the answer was unusable: {e}"));
+                failed.usage.extend(split);
+                return (failed, None);
             }
         };
         let calls = parsed.tool_calls;
@@ -704,7 +764,10 @@ impl ApiEngine {
                     } else {
                         cost
                     },
-                ),
+                )
+                .into_iter()
+                .chain(split)
+                .collect(),
                 cited: parsed.citations,
             },
             None,
@@ -1542,6 +1605,77 @@ mod tests {
     }
 
     #[test]
+    fn input_output_and_thinking_are_recorded_even_for_an_answer_that_could_not_be_used() {
+        let thought = json!({"choices":[{"message":{"content":""},"finish_reason":"length"}],
+            "usage":{"prompt_tokens":9000,"completion_tokens":1000,"completion_tokens_details":{"reasoning_tokens":1000}}});
+        let fine = json!({"choices":[{"message":{"content":"# Done"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":50,"completion_tokens":10}});
+        let (mut engine, _) = token_engine(
+            Provider::OpenRouter,
+            vec![Ok((200, thought)), Ok((200, fine))],
+            100_000,
+            None,
+        );
+        let failed = engine.run_worker(&req("R12", &dir("split-failed"), "google/gemini-4-neon"));
+        assert!(!failed.completed);
+        assert_eq!(
+            value(&failed.usage, Meter::InputTokens),
+            (Some(9000.0), Status::Reported)
+        );
+        assert_eq!(
+            value(&failed.usage, Meter::ThinkingTokens),
+            (Some(1000.0), Status::Reported)
+        );
+        assert_eq!(
+            value(&failed.usage, Meter::Tokens),
+            (None, Status::Unknown),
+            "the limits still count the worst case"
+        );
+        let done = engine.run_worker(&req("R12", &dir("split-done"), "google/gemini-4-neon"));
+        assert_eq!(
+            value(&done.usage, Meter::OutputTokens),
+            (Some(10.0), Status::Reported)
+        );
+        assert!(
+            !done.usage.iter().any(|e| e.meter == Meter::ThinkingTokens),
+            "not reported, not recorded"
+        );
+    }
+
+    #[test]
+    fn a_model_is_asked_for_no_more_output_than_it_allows() {
+        let body = json!({"choices":[{"message":{"content":"# Result\nBody."},"finish_reason":"stop"}],"usage":{"prompt_tokens":50,"completion_tokens":10}});
+        let (engine, sent) = token_engine(
+            Provider::OpenRouter,
+            vec![Ok((200, body.clone())), Ok((200, body))],
+            100_000,
+            None,
+        );
+        let mut engine = engine.with_output_limits(Arc::new(|m: &str| {
+            (m == "google/gemma-4-31b-it").then_some(400)
+        }));
+        assert!(
+            engine
+                .run_worker(&req("R12", &dir("output-small"), "google/gemma-4-31b-it"))
+                .completed
+        );
+        assert!(
+            engine
+                .run_worker(&req("R12", &dir("output-large"), "openai/gpt-4.1-mini"))
+                .completed
+        );
+        let sent = sent.lock().unwrap();
+        assert_eq!(
+            sent[0].2["max_tokens"], 400,
+            "held to the model's own limit"
+        );
+        assert_eq!(
+            sent[1].2["max_tokens"], 1000,
+            "the route's bound when the model allows more"
+        );
+    }
+
+    #[test]
     fn token_limits_keep_openrouter_reported_dollars_separate_from_token_charges() {
         for has_tokens in [true, false] {
             let book = Arc::new(Mutex::new(crate::spend::SpendBook::memory_unit(
@@ -1738,6 +1872,43 @@ mod tests {
             Failure::from_note(&held),
             Some(Failure::StopRule(_))
         ));
+    }
+
+    #[test]
+    fn a_refused_key_tells_the_app_once_per_refusal_and_is_not_tried_again() {
+        let told = Arc::new(Mutex::new(0u32));
+        let count = told.clone();
+        let (e, sent) = engine(
+            Provider::Xai,
+            vec![
+                Ok((401, json!({"error": {"message": "no"}}))),
+                Ok((200, json!({}))),
+            ],
+            1_000_000,
+            true,
+        );
+        let mut e = e.with_refusal_hook(Arc::new(move || *count.lock().unwrap() += 1));
+        let dir = std::env::temp_dir();
+        let r = e.run_worker(&Request {
+            web: false,
+            route: "R8",
+            step: "t1",
+            task_dir: &dir,
+            prompt: "Write.",
+            model: "grok-4.7",
+            effort: "low",
+        });
+        assert!(!r.completed);
+        assert_eq!(
+            r.note,
+            "billing route stop: the API key was refused by xAI (status 401)"
+        );
+        assert_eq!(*told.lock().unwrap(), 1);
+        // One request went out. A refusal is a safety stop: no retry and no stand-in.
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        assert!(!crate::fallback::Failure::from_note(&r.note)
+            .unwrap()
+            .is_transient());
     }
 
     #[test]

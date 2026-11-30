@@ -13,7 +13,7 @@ export type EngineMode = "replay" | "live";
 export type StepModel = { route: string; model: string; effort: string };
 export type Stage = { id: string; title: string; owner_role: string; guide?: string; after?: string[]; uses?: StepModel };
 export type Assignment = { role: string; route: string; model: string; effort: string };
-export type Plan = { brief: string; stages: Stage[]; team: Assignment[]; fallbacks?: Assignment[]; privacy?: "standard" | "no_retention"; keynote?: boolean };
+export type Plan = { brief: string; stages: Stage[]; team: Assignment[]; fallbacks?: Assignment[]; privacy?: "standard" | "no_retention" };
 export type Artifact = { name: string; sha256: string; file: string; from_task: string };
 export type Finding = { id: string; claim: string; evidence: string; decision: "accept" | "reject" | null; reason: string | null; escalated?: boolean };
 export type ReviewSummary = {
@@ -46,6 +46,11 @@ export type WriteItem = (
 export type RouteCost = { tokens: number | null; api_dollars: number | null; unknown_token_steps: number };
 export type SourceRole = "evidence" | "requirements" | "template";
 export type Source = { id: string; name: string; /** A web page's own title, shown in place of the file name. */ title?: string | null; bytes: number; pages: number; flags: string[]; suspicious: string[]; origin: string; role?: SourceRole; role_chosen?: boolean };
+export type NumericStats = { sum: number; mean: number; median: number; min: number; max: number; format: "integer" | "decimal" | "currency" | "percent" };
+export type ColumnProfile = { name: string; kind: "numeric" | "categorical" | "empty"; non_empty: number; missing: number; distinct: number; numeric?: NumericStats; top_values?: { value: string; count: number }[] };
+export type GroupedRollup = { group_column: string; metric_column: string; format: "integer" | "decimal" | "currency" | "percent"; rows: { group: string; count: number; sum: number; mean: number }[] };
+export type TableProfile = { label: string; rows: number; columns: number; truncated: boolean; stats: ColumnProfile[]; rollup?: GroupedRollup };
+export type SourceAnalysis = { source_id: string; name: string; tables: TableProfile[] };
 export type RoleInfo = { role: string; label: string; does: string; side: "writing" | "checking" };
 export type ProjectResult = { stage: string; title: string; chars: number };
 export type UseCase = { id: string; name: string; promise: string; steps: string[]; owners: string[]; team: RoleInfo[]; wants_files: boolean };
@@ -113,7 +118,6 @@ export type State = {
   timings: Record<string, { seconds: number; route: string; model: string }>;
   cost_by_route: Record<string, RouteCost>;
   tokens_by_model: ModelTokens[];
-  outbox: Post[] | null;
   writes: WriteItem[];
   notes: Note[];
   /** The rules for this exercise, which come before every other instruction. Null when there are none. */
@@ -135,10 +139,10 @@ export type RunEvent =
   | { event: "started"; engine: string; what: string }
   | { event: "progress"; line: string }
   | { event: "finished"; ok: boolean; note: string };
-export type Info = { stress_mode?: boolean; built_at?: number | null; version?: string };
+export type Info = { codex_found: boolean; swept_orphans: number; stress_mode?: boolean; built_at?: number | null; version?: string };
 export type Tool = { name: "claude" | "codex"; path: string | null; version: string | null; chosen: string | null };
 export type Check = { name: string; status: "pass" | "warn" | "fail"; detail: string };
-export type ApiRoute = { route: string; state: "ready" | "no_key" | "not_configured"; address?: string | null; model?: string | null; has_key?: boolean };
+export type ApiRoute = { route: string; state: "ready" | "no_key" | "not_configured" | "reconnect"; address?: string | null; model?: string | null; has_key?: boolean };
 export type Recommended = { skill: string; label?: string; why: string; roles: string[]; on: boolean };
 export type Tools = {
   recommended?: Recommended[];
@@ -202,7 +206,7 @@ type MockProject = {
   chats: Record<string, ChatMessage[]>;
   coord: Turn[];
 };
-const mock = { projects: {} as Record<string, MockProject>, current: "", presentation: false, keys: new Set<string>(), projectCap: 5, memory: [] as Note[], sharedTemplates: [] as TemplateSaved[], ownAi: null as null | { address: string; model: string; has_key: boolean }, runningCode: false };
+const mock = { projects: {} as Record<string, MockProject>, current: "", presentation: false, keys: new Set<string>(), projectCap: 5, memory: [] as Note[], sharedTemplates: [] as TemplateSaved[], ownAi: null as null | { address: string; model: string; has_key: boolean }, runningCode: false, termsAgreed: false };
 /** The preview's results version and whether it was marked reviewed, as the core reports them. */
 const mockReview = (p: MockProject) => {
   const version = hashPlan({ artifacts: p.artifacts } as unknown as Plan);
@@ -330,6 +334,8 @@ const CASES: [string, string, boolean, string, [string, string, string][]][] = [
     ["fix", "Fix what the security and UX checks found", "builder"], ["test", "Write and run the tests", "tester"], ["document", "Write the README", "docs"], ["review", "Review the build and the README", "reviewer"]]],
   ["social_publishing", "Social posts", false, "Full creative for each post, written for each platform you name (the text within that platform's limit, hashtags, visual direction with image size, and alt text), checked in a separate pass and ready to copy into your scheduling tool or a Notion page. Turn on web research to check each platform's current posting rules first. SproutCrew does not post anything.", [
     ["draft", "Draft the posts", "copywriter"], ["review", "Review the drafts for accuracy and tone", "reviewer"], ["queue", "Write the final posts, ready to copy", "copywriter"]]],
+  ["strategy_plan", "Launch or strategy plan", true, "A plan you can act on: the recommendation first, a decision for each question you ask, a dated plan, a budget that adds up, and the measures that show it is working. A researcher gathers the facts, a strategist writes the plan, and a second AI checks it before the final version.", [
+    ["gather", "Gather what the plan needs", "researcher"], ["write_plan", "Write the plan", "strategist"], ["review", "Check the plan", "reviewer"], ["finish", "Write the final plan", "strategist"]]],
   ["brainstorm", "Brainstorm", true, "A decision memo on a decision or idea: two separate passes form their own ideas without seeing each other's, argue against each other, and a checking pass checks the recommendation against your files and the pages you gave it. Web search is not on yet, so add your market research as files or addresses.", [
     ["frame", "Frame the decision", "facilitator"], ["market", "Set out the market and existing products", "market"], ["customers", "Set out what customers say", "customer"], ["ideas_a", "Form the first side's ideas", "ideas_a"], ["ideas_b", "Form the second side's ideas", "ideas_b"],
     ["attack_b", "Argue against the second side's ideas", "ideas_a"], ["attack_a", "Argue against the first side's ideas", "ideas_b"], ["options", "Merge the ideas into real options", "facilitator"], ["dissent", "Check nothing good was dropped", "dissent"], ["memo", "Write the decision memo", "facilitator"], ["review", "Check the memo against the evidence", "reviewer"], ["finish", "Write the final memo", "facilitator"]]],
@@ -364,9 +370,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const scrub = (t: string) => (mock.presentation ? t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]").replace(/\/Users\/[^/\s]+/g, "~") : t);
 
 const MOCK_STARTERS: TemplateSaved[] = [
-  { name: "Case study", from_id: "starter", from_name: "Case study", has_logo: false, look: null, outline: ["Summary", "The situation", "What the evidence shows", "Options", "Recommendation", "Risks and how to manage them", "Next 90 days"], style: "Lead with the answer. Write for a busy executive: short sentences, one idea per paragraph, every number with its source." },
-  { name: "Proposal", from_id: "starter", from_name: "Proposal", has_logo: false, look: null, outline: ["Value proposition", "Economics", "Goals", "Non-goals", "Journeys", "Requirements", "Acceptance criteria", "Metrics", "Rollout", "Risks"], style: "Be specific and testable. Write as the team proposing it: we and our." },
-  { name: "Research brief", from_id: "starter", from_name: "Research brief", has_logo: false, look: null, outline: ["The answer", "What the sources show", "Where they disagree", "What is still unknown", "Sources"], style: "One page for a busy reader. Answer first." },
+  { name: "Case study", from_id: "starter", from_name: "Case study", has_logo: false, look: { font: "Helvetica Neue", heading_font: "Georgia", accent: "1E3A5F", body_pt: 10.5, margins_mm: [22, 22, 22, 22], page_mm: [216, 279] }, outline: ["Summary", "The situation", "What the evidence shows", "Options", "Recommendation", "Risks and how to manage them", "Next 90 days"], style: "Lead with the answer. Write for a busy executive: short sentences, one idea per paragraph, every number with its source." },
+  { name: "Proposal", from_id: "starter", from_name: "Proposal", has_logo: false, look: { font: "Helvetica Neue", accent: "C82856", body_pt: 10.5, margins_mm: [20, 20, 20, 20], page_mm: [216, 279] }, outline: ["Value proposition", "Economics", "Goals", "Non-goals", "Journeys", "Requirements", "Acceptance criteria", "Metrics", "Rollout", "Risks"], style: "Be specific and testable. Write as the team proposing it: we and our." },
+  { name: "Research brief", from_id: "starter", from_name: "Research brief", has_logo: false, look: { font: "Georgia", heading_font: "Georgia", accent: "1F5C4A", body_pt: 11, margins_mm: [24, 24, 24, 24], page_mm: [216, 279] }, outline: ["The answer", "What the sources show", "Where they disagree", "What is still unknown", "Sources"], style: "One page for a busy reader. Answer first." },
+  { name: "Board deck", from_id: "starter", from_name: "Board deck", has_logo: false, look: { font: "Helvetica Neue", heading_font: "Helvetica Neue", accent: "0F2C59", body_pt: 11, margins_mm: [18, 20, 18, 20], page_mm: [216, 279] }, outline: ["Executive summary", "What changed this period", "Key metrics and financials", "Strategic options", "Recommendation and ask", "Risks and mitigations", "90-day milestones"], style: "Use action titles that state the takeaway rather than the topic." },
+  { name: "Launch & strategy plan", from_id: "starter", from_name: "Launch & strategy plan", has_logo: false, look: { font: "Helvetica Neue", heading_font: "Avenir Next", accent: "8F1D3D", body_pt: 10.5, margins_mm: [22, 22, 22, 22], page_mm: [216, 279] }, outline: ["Recommendation", "Target audience and positioning", "Channel plan and budget", "Launch timeline", "Success metrics and retention", "Risks and contingencies"], style: "Commit to one sharp positioning and channel bet." },
+  { name: "Executive decision memo", from_id: "starter", from_name: "Executive decision memo", has_logo: false, look: { font: "Palatino", heading_font: "Palatino", accent: "2E3440", body_pt: 11, margins_mm: [25, 25, 25, 25], page_mm: [216, 279] }, outline: ["Thesis and recommendation", "Problem and market context", "Evidence and financial picture", "Key risks and counter-arguments", "Decision criteria and next steps"], style: "Write in calm, direct prose like a partner memo." },
 ];
 
 /** Usage rows for the sample projects: one per finished step, the third with no reported figures. */
@@ -377,6 +386,36 @@ function mockUsage(n: number, plan: Plan | null): UsageRow[] {
     const unknown = i === 2;
     return { at: now - (n - i) * 3600 * 20, task: `t${i + 1}`, stage: st?.id ?? null, role: st?.owner_role ?? null, route: "R12", model: i % 2 ? "mistralai/mistral-small-2603" : "anthropic/claude-haiku-5.5", tokens: unknown ? null : 1800 + i * 400, dollars: unknown ? null : 0.002 + i * 0.001, dollars_status: unknown ? "unknown" : "reported" };
   });
+}
+
+let mockDraft: Record<string, unknown> | null = null;
+const mockAnalytics = { enabled: false };
+/** The preview's crew picker list: a slice of what `crew_options` returns, with the preview's own connections. */
+function mockCrew() {
+  const state = (route: string) => (mock.keys.has(route) ? "ready" : "not_connected");
+  const PAID: Record<string, [string, string, string]> = { R12: ["OpenRouter key", "OpenRouter", "openrouter.ai"], R3: ["Anthropic key", "Anthropic", "api.anthropic.com"], R5: ["OpenAI key", "OpenAI", "api.openai.com"], R8: ["xAI key", "xAI", "api.x.ai"], R9: ["Gemini key", "Google Gemini", "generativelanguage.googleapis.com"] };
+  const MAKER: Record<string, string> = { anthropic: "Anthropic", mistralai: "Mistral AI", openai: "OpenAI", deepseek: "DeepSeek", google: "Google", "meta-llama": "Meta", qwen: "Alibaba", "x-ai": "xAI", "z-ai": "Z.ai", minimax: "MiniMax", R3: "Anthropic", R5: "OpenAI", R8: "xAI", R9: "Google" };
+  const base = (route: string, model: string, name: string, maker: string) => ({ route, model, name, maker, host: PAID[route][2], funding: "api", paid_by: PAID[route][0], provider: PAID[route][1], state: state(route), can_connect: true, open_weight: false, curated: true, suggested: [] as string[], input_per_mtok: null as number | null, output_per_mtok: null as number | null, context_length: null as number | null, why_not: null as string | null });
+  const curated = ["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra", "mistralai/mistral-small-2603", "deepseek/deepseek-v4.1-flash", "qwen/qwen3.8-flash", "google/gemma-4-31b-it", "meta-llama/llama-4-maverick", "z-ai/glm-5.3-flash", "minimax/minimax-m3.1-flash"];
+  const listed = MOCK_CATALOG.models.filter((m) => !m.id.startsWith("openrouter/"));
+  const or = (id: string, isCurated: boolean) => {
+    const m = listed.find((x) => x.id === id);
+    const o = base("R12", id, m ? m.name.replace(/^[^:]+: /, "") : id, MAKER[id.split("/")[0]] ?? id.split("/")[0]);
+    return { ...o, curated: isCurated, open_weight: /^(mistralai\/mistral-small|deepseek|qwen|google\/gemma|meta-llama|z-ai|minimax)/.test(id), suggested: MOCK_CATALOG.recommended.writing.includes(id) ? ["writes"] : MOCK_CATALOG.recommended.checking.includes(id) ? ["checks"] : [], input_per_mtok: m?.input_per_mtok ?? null, output_per_mtok: m?.output_per_mtok ?? null, context_length: m?.context_length ?? null };
+  };
+  const options = [
+    ...curated.map((id) => or(id, true)),
+    ...listed.filter((m) => !curated.includes(m.id)).map((m) => or(m.id, false)),
+    ...["R3", "R5", "R8", "R9"].flatMap((r) => MODELS[r].map((m) => base(r, m, m, MAKER[r]))),
+    ...(mock.ownAi ? [{ ...base("R12", mock.ownAi.model, mock.ownAi.model, ""), route: "R13", host: "localhost:11434", funding: "local", paid_by: "Runs on this Mac, no charge", provider: "your own AI service", state: "ready", can_connect: false }] : []),
+    // The browser preview has no Claude Code or Codex to find, so the plan rows say how to add them. Opened with ?plans
+    // (or for the films), both programs count as installed and signed in, and their models are listed as in the app.
+    ...(PLANS_PREVIEW
+      ? ([["R1", ["gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna"], "OpenAI", "Codex", "chatgpt.com", "ChatGPT plan, through Codex on this Mac"], ["R2", ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"], "Anthropic", "Claude Code", "claude.ai", "Claude plan, through Claude Code on this Mac"]] as const)
+          .flatMap(([r, models, mk, tool, host, paid]) => models.map((m) => ({ ...base("R12", m, m, mk), route: r, host, funding: "plan", paid_by: paid, provider: tool, state: "ready", can_connect: false })))
+      : [["R1", "ChatGPT plan", "OpenAI", "Codex"], ["R2", "Claude plan", "Anthropic", "Claude Code"]].map(([r, n, mk, tool]) => ({ ...base("R12", "", n, mk), route: r, host: "", funding: "plan", paid_by: "Subscription", provider: tool, state: "not_connected", can_connect: false, why_not: `${tool} was not found on this Mac. Install it and sign in to it in a terminal, then open this again.` }))),
+  ];
+  return { options, pairs: [{ writes: ["R12", "anthropic/claude-haiku-5.5"], checks: ["R12", "mistralai/mistral-small-2603"] }, { writes: ["R12", "openai/gpt-6.1-terra"], checks: ["R12", "qwen/qwen3.8-flash"] }, { writes: ["R12", "google/gemma-4-31b-it"], checks: ["R12", "deepseek/deepseek-v4.1-flash"] }] };
 }
 
 function mockRoutes(): ApiRoute[] {
@@ -414,7 +453,6 @@ function mockState(engine: string): State {
     timings: Object.fromEntries(p.artifacts.map((a) => [a.from_task, { seconds: 0.5, route: "R1", model: "replay" }])),
     cost_by_route: n ? { R1: { tokens: null, api_dollars: null, unknown_token_steps: n } } : {},
     tokens_by_model: n ? [{ route: "R1", model: "gpt-6.1-terra", tokens: null, unknown_token_steps: n }] : [],
-    outbox: structuredClone(p.posts),
     writes: structuredClone(p.writes),
     notes: structuredClone(p.notes),
     rules: p.rules ? { text: p.rules, at: 0, sha256: "mock" } : null,
@@ -431,6 +469,7 @@ function mockState(engine: string): State {
 
 /** What the check of what is missing asks in the preview: one answer found in a file, one not. */
 const FILM_PREVIEW = typeof location !== "undefined" && new URLSearchParams(location.search).has("film");
+const PLANS_PREVIEW = FILM_PREVIEW || (typeof location !== "undefined" && new URLSearchParams(location.search).has("plans"));
 const MOCK_QUESTIONS: Question[] = FILM_PREVIEW ? [
   { ask: "What does a weekly box cost?", from: null, suggested: "$18 a week" },
   { ask: "Which day is pickup?", from: null, suggested: "Friday, 7 am to 2 pm" },
@@ -449,7 +488,7 @@ const SAMPLE_FINDINGS = [
 async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
   const p = mock.projects[mock.current];
   switch (cmd) {
-    case "app_info": return { built_at: null, version: "2.2.3" } as T;
+    case "app_info": return { codex_found: false, swept_orphans: 0, built_at: null, version: "2.3.0" } as T;
     case "open_link": return undefined as T;
     case "list_projects": return Object.keys(mock.projects).filter((n) => !mock.projects[n].archived).sort() as T;
     case "archive_project":
@@ -460,6 +499,11 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
     case "restore_project":
       if (!mock.projects[a.name as string]) throw "no such project";
       mock.projects[a.name as string].archived = false;
+      return undefined as T;
+    case "delete_project":
+      if (!mock.projects[a.name as string]) throw "no such project";
+      delete mock.projects[a.name as string];
+      if (mock.current === a.name) mock.current = "";
       return undefined as T;
     case "create_project_from": {
       const original = mock.projects[String(a.from)];
@@ -478,6 +522,46 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       mock.projects[a.name as string] = { brief: a.brief as string, plan: null, approvedHash: null, artifacts: [], texts: {}, review: {}, round: {}, budget: null, posts: [], writes: [], sources: [], selected: { skills: [], mcp: [] }, rules: "", notes: [], chats: {}, coord: [] };
       mock.current = a.name as string;
       return undefined as T;
+    case "create_sample_project": {
+      let name = "sample-launch-plan";
+      let n = 2;
+      while (mock.projects[name]) name = `sample-launch-plan-${n++}`;
+      const plan: Plan = {
+        brief: "Plan the 6-week launch of Northstar Desk with a $200 budget and a goal of 100 weekly active Mac users.",
+        stages: [
+          { id: "gather", title: "Gather market facts", owner_role: "researcher", guide: "Research consultant time trackers and channel benchmarks." },
+          { id: "write_plan", title: "Draft launch plan", owner_role: "strategist", guide: "Write recommendation, dated rollout, and $200 budget table.", after: ["gather"] },
+          { id: "review", title: "Second check", owner_role: "reviewer", guide: "Verify table totals, assumptions, and retention math.", after: ["write_plan"] },
+          { id: "finish", title: "Finish launch plan", owner_role: "strategist", guide: "Apply fixes and produce final send-ready plan.", after: ["review"] },
+        ],
+        team: [
+          { role: "researcher", route: "R12", model: "openrouter/free", effort: "medium" },
+          { role: "strategist", route: "R12", model: "openrouter/free", effort: "medium" },
+          { role: "reviewer", route: "R12", model: "openrouter/free", effort: "high" },
+        ],
+      };
+      const finishText = "# Northstar Desk 6-Week Launch Plan\n\n## Executive Recommendation\nLaunch Northstar Desk as the local-first Mac timesheet tracker for independent consultants, putting the $200 budget into one Mac newsletter spot ($120), Show HN demo assets ($40), and beta seeding ($40).\n\n| Channel | Budget | Expected Installs |\n|---|---:|---:|\n| Mac Newsletter Spot | $120 | 55 |\n| Show HN & Product Hunt Assets | $40 | 125 |\n| Beta Seeding & Domain | $40 | 70 |\n| Total | $200 | 250 |\n";
+      mock.projects[name] = {
+        brief: plan.brief, plan, approvedHash: hashPlan(plan),
+        artifacts: [
+          { name: "gather", file: "gather.md", sha256: "sample1", from_task: "gather" },
+          { name: "write_plan", file: "write_plan.md", sha256: "sample2", from_task: "write_plan" },
+          { name: "review", file: "review.md", sha256: "sample3", from_task: "review" },
+          { name: "finish", file: "finish.md", sha256: "sample4", from_task: "finish" },
+        ],
+        texts: {
+          gather: "# Market Research\nIndependent consultants lose 3–5 hours per month rebuilding timesheets.",
+          write_plan: finishText,
+          review: "Verdict: Fix first\n\n1. Add a channel fallback if the newsletter spot under-delivers.",
+          finish: finishText,
+        },
+        review: {}, round: {}, budget: null, posts: [], writes: [],
+        sources: [{ id: "src-1", name: "northstar-facts.md", bytes: 412, pages: 1, flags: [], suspicious: [], origin: "sample", role_chosen: true }],
+        selected: { skills: [], mcp: [] }, rules: "", notes: [], chats: {}, coord: [],
+      };
+      mock.current = name;
+      return name as T;
+    }
     case "open_project":
       if (!mock.projects[a.name as string]) throw "no such project";
       mock.current = a.name as string;
@@ -500,6 +584,11 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
     case "recommended_skills": {
       const roles = a.roles as string[];
       const all: Recommended[] = [
+        { skill: "executive-deck", label: "Executive deck", why: "Built into SproutCrew: action-titled slides, concise bullets, and chart-ready tables.", roles: ["presenter", "strategist"], on: true },
+        { skill: "financial-model", label: "Financial model", why: "Built into SproutCrew: additive budget and unit-economics tables with live Excel totals.", roles: ["analyst", "strategist"], on: true },
+        { skill: "consulting-memo", label: "Consulting memo", why: "Built into SproutCrew: answer-first Pyramid Principle prose with concrete decision tables.", roles: ["writer", "editor", "strategist", "facilitator"], on: true },
+        { skill: "data-analysis", label: "Data analysis", why: "Built into SproutCrew: grounds every figure in SproutCrew's verified CSV and Excel statistics.", roles: ["analyst", "researcher", "market"], on: true },
+        { skill: "product-prd", label: "Product spec & PRD", why: "Built into SproutCrew: numbered requirements, explicit non-goals, and measurable launch gates.", roles: ["architect", "strategist", "writer"], on: false },
         { skill: "frontend-design", label: "Frontend design", why: "Gives the interface a clear visual direction and avoids a templated look.", roles: ["builder", "ux"], on: true },
         { skill: "minimalist-ui", label: "Minimalist UI", why: "Clean layouts with restrained type, color, and spacing.", roles: ["builder", "ux"], on: true },
         { skill: "high-end-visual-design", label: "High end visual design", why: "A richer, agency-style look. Choose this or the minimalist style, not both.", roles: ["builder"], on: false },
@@ -548,7 +637,7 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
     case "export_log": return "~/Library/Application Support/app.sproutcrew.mac/log/sproutcrew-log.txt" as T;
     case "plan_preflight": {
       await new Promise((r) => setTimeout(r, 1000)); // the app waits for model prices before it answers
-      // The design preview prices each step at 60,000 tokens in and 8,000 out, like the app's OpenRouter bounds.
+      // The design preview prices each step at 60,000 tokens in and 100,000 out, like the app's OpenRouter bounds.
       const team = p.plan?.team ?? [];
       const stages = p.plan?.stages ?? [];
       const models: [string, number][] = [];
@@ -561,14 +650,15 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
         const m = MOCK_CATALOG.models.find((x) => x.id === t.model);
         if (t.model === "openrouter/free" || t.model.endsWith(":free")) { free += 1; continue; }
         if (!m || m.input_per_mtok === null || m.output_per_mtok === null) { max = null; continue; }
-        if (max !== null) max += (m.input_per_mtok * 60000 + m.output_per_mtok * 8000) / 1e6;
+        if (max !== null) max += (m.input_per_mtok * 60000 + m.output_per_mtok * 100000) / 1e6;
       }
       const left = 8;
-      // Each step holds a quarter of its 60,000 input tokens and all 8,000 output tokens against the token cap.
+      // Each step holds a quarter of its 60,000 input tokens and all 100,000 output tokens against the token cap.
       // Opened with ?tokencap, the preview has 12,000 tokens left, so even a one-step plan shows the warning.
-      const tokens = stages.length * (60000 / 4 + 8000);
-      const tokensLeft = new URLSearchParams(window.location.search).has("tokencap") ? 12000 : 500000;
-      return { steps: stages.length, models, free_requests: free, free_remaining: free ? left : null, free_short: free > left, estimated_usd: max === null ? null : max * 0.4, max_usd: max, estimated_tokens: tokens, tokens_left: tokensLeft, tokens_short: tokens > tokensLeft } as T;
+      const tokens = stages.length * (60000 / 4 + 100000);
+      const tokensLeft = new URLSearchParams(window.location.search).has("tokencap") ? 12000 : 2000000;
+      const chatgpt = stages.filter((st) => (st.uses ?? team.find((x) => x.role === st.owner_role))?.route === "R1").length;
+      return { chatgpt_plan_steps: chatgpt, steps: stages.length, models, free_requests: free, free_remaining: free ? left : null, free_short: free > left, estimated_usd: max === null ? null : max * 0.4, max_usd: max, estimated_tokens: tokens, tokens_left: tokensLeft, tokens_short: tokens > tokensLeft } as T;
     }
     case "write_stress_report": return undefined as T;
     case "set_presentation": mock.presentation = a.on as boolean; return undefined as T;
@@ -661,13 +751,32 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
         can_start: mock.keys.size > 0,
         checks: [
           { name: "API connection preview", status: mock.keys.size ? "pass" : "fail", detail: "Design preview only. No provider request or Keychain check was made." },
-          { name: "Subscription connections", status: "pass", detail: "Disabled in the public beta." },
+          { name: "Claude Code", status: "pass", detail: "Found. Steps on your Claude plan can run. SproutCrew does not read your sign-in." },
+          { name: "Codex", status: "warn", detail: "Not found. Install Codex and run codex login in Terminal to use your ChatGPT plan." },
           { name: "Export tools and disk", status: "warn", detail: "These checks require the native Mac app." },
         ],
       } as T;
-    case "attention_status":
-      // The sample queue under ?board has seven items and one project it could not read, as the board shows.
-      return { enabled: false, count: FILM ? (await mockCall<{ items: unknown[] }>("decision_inbox", {})).items.length : new URLSearchParams(window.location.search).has("board") ? 7 : 0, errors: 0, last_error: null, open_inbox: false } as T;
+    case "tools":
+      return [
+        { name: "claude", path: "/Users/you/.local/bin/claude", version: "2.1.316 (Claude Code)", chosen: null },
+        { name: "codex", path: null, version: null, chosen: null },
+      ] as T;
+    case "choose_tool":
+      if (!String(a.path ?? "").trim()) return [{ name: "claude", path: "/Users/you/.local/bin/claude", version: "2.1.316 (Claude Code)", chosen: null }, { name: "codex", path: null, version: null, chosen: null }] as T;
+      if (!String(a.path).startsWith("/")) throw "Give the full path, starting with /";
+      return [{ name: "claude", path: "/Users/you/.local/bin/claude", version: "2.1.316 (Claude Code)", chosen: null }, { name: "codex", path: a.path, version: "codex-cli 0.166.0", chosen: a.path }] as T;
+    case "analytics_status":
+      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.0", arch: "aarch64", outcomes: mockAnalytics.enabled ? { strategy_plan: 1 } : {}, routes: mockAnalytics.enabled ? { openrouter: 2 } : {}, models: mockAnalytics.enabled ? { "anthropic/claude-sonnet-5.5": 1 } : {}, exports: mockAnalytics.enabled ? { word: 1, deck: 1, sheet: 1 } : {} } } as T;
+    case "set_analytics":
+      mockAnalytics.enabled = !!a.enabled;
+      return (await mockCall("analytics_status", {})) as T;
+    case "reset_analytics":
+      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.0", arch: "aarch64", outcomes: {}, routes: {}, models: {}, exports: {} } } as T;
+    case "attention_status": {
+      const active = FILM || new URLSearchParams(window.location.search).has("board");
+      const count = active ? (await mockCall<{ items: unknown[] }>("decision_inbox", {})).items.length : 0;
+      return { enabled: false, count, errors: 0, last_error: null, open_inbox: false } as T;
+    }
     case "set_notifications":
     case "test_notification":
       throw "Mac notifications are available in the native app; this is a browser preview.";
@@ -675,6 +784,15 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       throw "Check allowances in the native app. The browser preview does not contact your account.";
     case "api_routes":
       return mockRoutes() as T;
+    case "crew_options": return mockCrew() as T;
+    case "crew_pair": {
+      const maker = (c: unknown) => mockCrew().options.find((o) => o.route === (c as string[])[0] && o.model === (c as string[])[1])?.maker ?? "";
+      const [w, r] = [maker(a.writer), maker(a.reviewer)];
+      return { independence: !w || !r ? { kind: "unknown" } : w === r ? { kind: "same_maker", maker: w } : { kind: "independent" } } as T;
+    }
+    case "save_draft": mockDraft = a.draft as Record<string, unknown>; return undefined as T;
+    case "load_draft": return mockDraft as T;
+    case "clear_draft": mockDraft = null; return undefined as T;
     case "save_own_ai": {
       const addr = String(a.address ?? "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
       if (!/^https:\/\/[a-z0-9.-]+(:\d+)?(\/[A-Za-z0-9/._~-]*)?$/i.test(addr) && !/^http:\/\/(localhost|127\.0\.0\.1):\d+(\/[A-Za-z0-9/._~-]*)?$/i.test(addr)) throw "The address must start with https://, so what is sent is encrypted. Plain http:// is allowed only for an app on this Mac, such as http://localhost:11434. It usually looks like https://api.together.xyz/v1 or, for an app on this Mac, http://localhost:11434/v1.";
@@ -696,6 +814,11 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
     case "discover_tools":
       return {
         skills: [
+          { name: "consulting-memo", description: "Pyramid-principle executive memos: answer first, concrete numbers, zero filler.", source: "sproutcrew-builtin" },
+          { name: "data-analysis", description: "Rigorous quantitative analysis grounded in SproutCrew's verified CSV and Excel statistics.", source: "sproutcrew-builtin" },
+          { name: "executive-deck", description: "Decision-ready slide decks with action titles, concise visuals, and one takeaway per slide.", source: "sproutcrew-builtin" },
+          { name: "financial-model", description: "Structured budgets, unit economics, and sensitivity tables with live Excel formula compatibility.", source: "sproutcrew-builtin" },
+          { name: "product-prd", description: "Crisp product requirement specs with numbered requirements, non-goals, and launch gates.", source: "sproutcrew-builtin" },
           { name: "review", description: "Review a change for correctness", source: "claude-user" },
           { name: "plan", description: "Make a plan before writing code", source: "codex-user" },
         ],
@@ -704,6 +827,26 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
         selected: { skills: p.selected.skills.map((name) => ({ name })), mcp: p.selected.mcp },
         drift: [],
       } as T;
+    case "analyze_source": {
+      const src = p.sources.find((s) => s.id === a.id);
+      if (!src) throw `${JSON.stringify(a.id)} is not a file in this project`;
+      return {
+        source_id: src.id,
+        name: src.name,
+        tables: [{
+          label: src.name,
+          rows: 4,
+          columns: 3,
+          truncated: false,
+          stats: [
+            { name: "Region", kind: "categorical", non_empty: 4, missing: 0, distinct: 2, top_values: [{ value: "North", count: 2 }, { value: "South", count: 2 }] },
+            { name: "Revenue", kind: "numeric", non_empty: 4, missing: 0, distinct: 4, numeric: { sum: 3500, mean: 875, median: 850, min: 600, max: 1200, format: "currency" } },
+            { name: "Margin", kind: "numeric", non_empty: 4, missing: 0, distinct: 4, numeric: { sum: 0.9, mean: 0.225, median: 0.225, min: 0.15, max: 0.3, format: "percent" } },
+          ],
+          rollup: { group_column: "Region", metric_column: "Revenue", format: "currency", rows: [{ group: "North", count: 2, sum: 2000, mean: 1000 }, { group: "South", count: 2, sum: 1500, mean: 750 }] },
+        }],
+      } as T;
+    }
     case "select_tool": (a.kind === "skill" ? p.selected.skills : p.selected.mcp).push(a.name as string); return undefined as T;
     case "deselect_tool":
       p.selected.skills = p.selected.skills.filter((n) => n !== a.name);
@@ -769,18 +912,13 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       return { path: "~/Library/Application Support/app.sproutcrew.mac/projects/export/package-1", files: 8, final: p.plan?.stages.find((x) => x.id === "polish_document")?.title ?? null, notes: [], warnings: [], broken_links: [], missing: ["sources"], incomplete: [] } as T;
     case "start_preview": throw "This project has no prototype yet. Add a step for the Builder that asks for one, in Shape the steps before you approve the plan, or ask for a change to add it.";
     case "use_cases": return USE_CASES.filter((c) => mock.runningCode || c.id !== "app_development") as T;
-    case "google_docs_status": return { available: false, connected: false } as T;
-    case "connect_google_docs": case "disconnect_google_docs": case "read_google_doc":
-      throw "Google Docs works in the native app; this is a browser preview.";
     case "path_info": // The browser has no disk to look at, so a name with a dot is a 12 KB file and any other is a folder.
       return (a.paths as string[]).map((v) => { const name = v.replace(/\/+$/, "").split("/").pop() ?? v; const folder = !name.includes("."); return { name, size: folder ? null : 12288, is_dir: folder }; }) as T;
-    case "keynote_installed": return true as T;
     case "work_running": return false as T;
-    case "set_keynote": {
-      if (!p.plan) throw ["there is no plan"];
-      p.plan = { ...p.plan, keynote: !!a.on || undefined };
-      return undefined as T;
-    }
+    case "plan_routes": return (PLANS_PREVIEW ? ["R1", "R2"] : []) as T;
+    case "terms_agreed": return (!new URLSearchParams(window.location.search).has("terms") || mock.termsAgreed === true) as T;
+    case "agree_terms": mock.termsAgreed = true; return undefined as T;
+    case "quit_app": return undefined as T;
     case "running_code_allowed": return mock.runningCode as T;
     case "set_running_code": mock.runningCode = !!a.on; return mock.runningCode as T;
     case "set_prototype": {
@@ -975,13 +1113,6 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       prop.status = "dismissed";
       return undefined as T;
     }
-    case "queue_to_drafts": {
-      if (!p.artifacts.some((x) => x.name === a.stage)) throw `${a.stage} has not produced a result yet`;
-      const at = a.start as number, gap = a.spacing as number;
-      const made = [{ id: `p${p.posts.length + 1}`, title: "Post 1" }, { id: `p${p.posts.length + 2}`, title: "Post 2" }];
-      made.forEach((m, i) => p.posts.push({ id: m.id, destination: "file", text: `${m.title}: practice text.\n\n#practice`, scheduled_at: at + i * gap, status: "draft", receipt: null }));
-      return { created: made, skipped: [] } as T;
-    }
     case "ready_stages": {
       const stages = p.plan?.stages ?? [];
       return readySteps(stages, p.artifacts.map((x) => x.name)).filter((id) => !p.blocked?.[id]) as T;
@@ -1025,22 +1156,6 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       p.approvedHash = null;
       p.blocked = {};
       return undefined as T;
-    }
-    case "outbox_draft": {
-      const id = `p${p.posts.length + 1}`;
-      if (p.posts.some((x) => x.text === a.text && x.scheduled_at === a.at && x.status !== "cancelled")) throw `Duplicate("${p.posts[0].id}")`;
-      p.posts.push({ id, destination: "fake-file", text: a.text as string, scheduled_at: a.at as number, status: "draft", receipt: null });
-      return id as T;
-    }
-    case "outbox_approve": p.posts.find((x) => x.id === a.id)!.status = "approved"; return undefined as T;
-    case "outbox_cancel": p.posts.find((x) => x.id === a.id)!.status = "cancelled"; return undefined as T;
-    case "outbox_send_due": {
-      const now = Math.floor(Date.now() / 1000);
-      return p.posts.filter((x) => x.status === "approved" && x.scheduled_at <= now).map((x) => {
-        x.status = "sent";
-        x.receipt = { remote_id: `fake-${x.id}`, sent_at: now };
-        return { id: x.id, ok: true, remote_id: x.receipt.remote_id };
-      }) as T;
     }
     case "spend_status": return { tokens: { ...mockTokens }, dollars: null } as T;
     case "spend_raise": {

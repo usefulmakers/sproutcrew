@@ -154,7 +154,6 @@ mod tests {
             ],
             fallbacks: vec![],
             privacy: Default::default(),
-            keynote: false,
         }
     }
 

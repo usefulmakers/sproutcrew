@@ -1,10 +1,11 @@
 import { KeyboardEvent, useEffect, useRef, useState } from "react";
-import { api, ApiRoute, Permission, Plan, ProjectLimit } from "./api";
+import { api, Permission, Plan, ProjectLimit } from "./api";
 import { LimitForm } from "./Cost";
+import { CrewPicker, useCrewData, useModelName } from "./CrewPicker";
+import { optionFor, Role } from "./crew";
 import { modelOf } from "./graph";
-import { replaceModel, scopeOf, sideModels } from "./modelChange";
+import { moveSide, sideChoice, sideModels } from "./modelChange";
 import { secondCheckOf } from "./secondcheck";
-import ModelPicker, { useModelName } from "./ModelPicker";
 import { planSentence } from "./planSentence";
 import Preflight, { Estimate } from "./Preflight";
 import { Ctx, roleName, shortHash, text } from "./ui";
@@ -68,31 +69,6 @@ function KeepChoice({ ctx, plan }: { ctx: Ctx; plan: Plan }) {
   );
 }
 
-/** Keynote building the deck: a permission of its own, shown on a Mac with Keynote. Every plan ends in a deck, its
- *  own or one made from the document. It changes the plan, so it is approved with it. */
-function KeynoteChoice({ ctx, plan }: { ctx: Ctx; plan: Plan }) {
-  const [installed, setInstalled] = useState(false);
-  const [why, setWhy] = useState<string[]>([]);
-  useEffect(() => { api.call<boolean>("keynote_installed").then(setInstalled).catch(() => setInstalled(false)); }, []);
-  if (!installed) return null;
-  const on = !!plan.keynote;
-  const set = (v: boolean) => void ctx.guard(async () => {
-    try { await api.call("set_keynote", { on: v }); setWhy([]); } catch (e) { setWhy(Array.isArray(e) ? e.map(String) : [String(e)]); }
-  });
-  return (
-    <fieldset className="guard">
-      <legend>Build the deck in Keynote</legend>
-      <p className="muted">Keynote makes a new deck from the slides, saved with this project’s files, up to 50 slides. It never opens or changes your other files. The deck is then read back and checked against the slides.</p>
-      <div className="guard-options" role="radiogroup" aria-label="Build the deck in Keynote">
-        <label className={!on ? "on" : ""}><input type="radio" name="keynote" checked={!on} disabled={!!ctx.busy} onChange={() => set(false)} /> No</label>
-        <label className={on ? "on" : ""}><input type="radio" name="keynote" checked={on} disabled={!!ctx.busy} onChange={() => set(true)} /> Yes, let SproutCrew use Keynote</label>
-      </div>
-      {on && <p className="muted">The first time, macOS asks whether SproutCrew may control Keynote. Choose OK. You can change this later in System Settings, Privacy &amp; Security, Automation.</p>}
-      {why.length > 0 && <div className="field-error" role="alert"><p>Not changed:</p><ul>{why.map((w) => <li key={w}>{w}</li>)}</ul></div>}
-    </fieldset>
-  );
-}
-
 /** The three promises under "While it works", each as one plain sentence. */
 function guardLine(v: Guard, ask: string, never: string, varies: string): string {
   return v === "never" ? never : v === "ask_each_time" ? ask : varies;
@@ -112,12 +88,11 @@ function firstNames(names: string[]): string {
 export default function ReviewBoard({ ctx, plan, estimate, onClose, onApprove }: { ctx: Ctx; plan: Plan; estimate: Estimate | null; onClose: () => void; onApprove: (start: boolean) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<"" | "models" | "limit" | "guard">("");
-  const [picking, setPicking] = useState<"" | "writing" | "checking">("");
+  const [picking, setPicking] = useState<Role | null>(null);
   const [err, setErr] = useState("");
-  const [noKey, setNoKey] = useState(false);
+  const { data: crewData } = useCrewData();
   const p = ctx.s.policy;
   const g = p?.guardrails;
-  useEffect(() => { api.call<ApiRoute[]>("api_routes").then((r) => setNoKey(r.some((x) => x.route === "R12" && x.state === "no_key"))).catch(() => undefined); }, []);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     box.current?.focus();
@@ -125,34 +100,24 @@ export default function ReviewBoard({ ctx, plan, estimate, onClose, onApprove }:
   }, []);
   const toggle = (what: "models" | "limit" | "guard") => setOpen(open === what ? "" : what);
   const checking = (role: string) => sideOf(ctx, role) === "checking";
+  const writingSide = (role: string) => !checking(role);
   // A refused change shows here, inside the card, because the app's own message sits behind it.
   const cardCtx: Ctx = { ...ctx, guard: (f) => ctx.guard(async () => { try { await f(); setErr(""); } catch (e) { setErr(text(e)); throw e; } }) };
-  const writing = sideModels(plan, (r) => !checking(r)), checkers = sideModels(plan, checking);
-  const side = (which: "writing" | "checking") => {
-    const onSide = which === "checking" ? checking : (r: string) => !checking(r);
-    const from = (which === "checking" ? checkers : writing)[0] ?? "";
-    return { onSide, from, ...scopeOf(plan, onSide, from) };
-  };
+  const writing = sideModels(plan, writingSide), checkers = sideModels(plan, checking);
+  const writesChoice = sideChoice(plan, writingSide);
+  const checksChoice = sideChoice(plan, checking);
   const secondCheck = secondCheckOf(plan.team, plan.stages, checking);
   // The company note comes from the one place that decides it, so the card and the sentence cannot disagree.
   const company = /, (a different|the same) company$/.exec(secondCheck)?.[1];
   const sentence = planSentence(plan.stages, "", company ? company === "the same" : null, { label: (r) => roleName(r).toLowerCase(), checking });
   const builds = plan.stages.some((st) => /build|code|app/.test(st.id));
   const names = ctx.s.sources.map((x) => x.title || x.name);
-  // Only steps already on OpenRouter are changed here, each keeping its route and effort; the web step is left alone.
-  const choose = (which: "writing" | "checking", model: string) => {
-    setPicking("");
-    const { onSide, from } = side(which);
-    const stages = replaceModel(plan, onSide, from, model);
-    if (stages) void cardCtx.guard(() => api.call("save_plan", { plan: { ...plan, stages } }));
-  };
-  // Steps on another route are changed one step at a time, which keeps each step's own provider.
-  const stepByStep = () => {
-    onClose();
-    setTimeout(() => {
-      const d = document.querySelector<HTMLDetailsElement>(".plan-customize");
-      if (d) { d.open = true; d.scrollIntoView({ block: "start" }); d.querySelector("summary")?.focus({ preventScroll: true }); }
-    }, 0);
+  const choose = (role: Role, next: [string, string, string]) => {
+    setPicking(null);
+    const cur = role === "writes" ? writesChoice : checksChoice;
+    if (!cur) return;
+    const updated = moveSide(plan, role === "writes" ? writingSide : checking, { route: cur[0], model: cur[1] }, { route: next[0], model: next[1] });
+    void cardCtx.guard(() => api.call("save_plan", { plan: { ...plan, ...updated } }));
   };
   const keys = (e: KeyboardEvent) => {
     const el = box.current;
@@ -189,7 +154,6 @@ export default function ReviewBoard({ ctx, plan, estimate, onClose, onApprove }:
                 <li>{guardLine(g.run_commands, "Asks you before it runs commands on this Mac.", "Never runs commands on this Mac.", "Running commands depends on the role.")}{g.checkers_read_only ? " The second check reads the work and never changes it." : ""}</li>
                 {builds && <li>{guardLine(g.install_software, "Asks you before it installs software.", "Never installs software.", "Installing software depends on the role.")}</li>}
                 <li>{plan.privacy === "no_retention" ? "AI providers keep nothing." : "AI providers may keep what they're sent, as their own terms say."}</li>
-                {plan.keynote && <li>Builds the deck in Keynote.</li>}
               </ul>
             )}
             {open === "guard" && g && (
@@ -198,7 +162,6 @@ export default function ReviewBoard({ ctx, plan, estimate, onClose, onApprove }:
                 <GuardChoice ctx={cardCtx} tool="delete" value={g.delete_files} label="Delete files" help="Removing anything the crew made or was given." />
                 {builds && <GuardChoice ctx={cardCtx} tool="dependency_install" value={g.install_software} label="Install software" help="Adding packages while building an app." />}
                 <KeepChoice ctx={cardCtx} plan={plan} />
-                <KeynoteChoice ctx={cardCtx} plan={plan} />
                 <h4>What each role may do</h4>
                 <PerRole ctx={cardCtx} />
               </div>
@@ -231,20 +194,12 @@ export default function ReviewBoard({ ctx, plan, estimate, onClose, onApprove }:
                 Writer <Models ids={writing} />
                 {checkers.length > 0 && <> · Second check <Models ids={checkers} />{company ? `, ${company} company` : ""}</>}
                 {" · "}<button className="link" aria-expanded={open === "models"} onClick={() => toggle("models")}>Change</button>
-                {open === "models" && (["writing", "checking"] as const).filter((w) => w === "writing" || checkers.length > 0).map((w) => {
-                  const sc = side(w);
-                  const what = w === "writing" ? "the writer" : "the second check";
-                  const steps = `${sc.steps.length} step${sc.steps.length === 1 ? "" : "s"}`;
-                  return (
-                    <span key={w} className="block">
-                      {sc.onOpenRouter
-                        ? <button className="ghost" disabled={noKey || !!ctx.busy} onClick={() => setPicking(w)}>Change {what} ({steps})</button>
-                        : <button className="ghost" onClick={stepByStep}>Change {what} step by step</button>}
-                      {!sc.onOpenRouter && <span className="muted small block">Some of these steps run on another provider, so they are changed one step at a time and keep their provider.</span>}
-                      {sc.onOpenRouter && noKey && <span className="muted small block">An OpenRouter key is needed to pick a model here. Add one in Settings.</span>}
-                    </span>
-                  );
-                })}
+                {open === "models" && (
+                  <div className="actions tight">
+                    {writesChoice && <button className="ghost" disabled={!crewData || !!ctx.busy} onClick={() => setPicking("writes")}>Change the writer</button>}
+                    {checksChoice && <button className="ghost" disabled={!crewData || !!ctx.busy} onClick={() => setPicking("checks")}>Change the second check</button>}
+                  </div>
+                )}
                 <span className="muted small block">A model you choose goes into the plan. Nothing is sent until you approve it.</span>
               </dd>
             </div>
@@ -274,7 +229,16 @@ export default function ReviewBoard({ ctx, plan, estimate, onClose, onApprove }:
           </div>
         </footer>
       </div>
-      {picking && <ModelPicker side={picking} value={side(picking).from} onClose={() => setPicking("")} onPick={(id) => choose(picking, id)} />}
+      {picking && crewData && (picking === "writes" ? writesChoice : checksChoice) && (
+        <CrewPicker
+          data={crewData}
+          role={picking}
+          value={(picking === "writes" ? writesChoice : checksChoice)!}
+          other={optionFor(crewData.options, ...((picking === "writes" ? checksChoice : writesChoice)?.slice(0, 2) as [string, string] ?? ["", ""]))}
+          onClose={() => setPicking(null)}
+          onUse={(c) => choose(picking, c)}
+        />
+      )}
     </div>
   );
 }
