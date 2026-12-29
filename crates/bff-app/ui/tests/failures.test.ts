@@ -51,3 +51,9 @@ test("a stop held for the app's own cap is told apart, so its way on is a higher
   assert.equal(plainWhy(cap).startsWith("The API token cap of 500,000 tokens"), true);
   assert.equal(plainWhy(cap).includes("stopped:"), false);
 });
+
+test("a signed-out tool is not a hold on all AI work, and its note reads as a sentence", () => {
+  const why = "signed out: Claude Code on this Mac is not signed in, so this step was not sent. Open Terminal, run claude and follow its sign-in, then try this step again. Steps on other services are not affected.";
+  assert.equal(heldStop(why), false);
+  assert.match(plainWhy(why), /^Claude Code on this Mac is not signed in, .*not affected\.$/);
+});

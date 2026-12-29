@@ -2,7 +2,7 @@
  *  show. Who makes a model, where it runs and what pays for it are never worked out here. */
 
 export type Role = "writes" | "checks";
-export type ConnState = "ready" | "not_connected" | "refused" | "not_available";
+export type ConnState = "ready" | "not_connected" | "signed_out" | "refused" | "not_available";
 
 /** One model on one route, as `crew_options` gives it. */
 export type CrewOption = {
@@ -18,6 +18,10 @@ export type CrewOption = {
   can_connect: boolean;
   open_weight: boolean;
   curated: boolean;
+  /** Listed by OpenRouter in the last few weeks. */
+  is_new: boolean;
+  /** Where a new crew starts on this route when nothing suggested is connected: 1 writes, 2 checks, 0 neither. */
+  start: number;
   suggested: Role[];
   input_per_mtok: number | null;
   output_per_mtok: number | null;
@@ -26,7 +30,7 @@ export type CrewOption = {
 };
 
 export type CrewPairChoice = { writes: [string, string]; checks: [string, string] };
-export type CrewData = { options: CrewOption[]; pairs: CrewPairChoice[] };
+export type CrewData = { options: CrewOption[]; pairs: CrewPairChoice[]; /** False when Claude Code or Codex had not answered yet. */ settled?: boolean };
 
 /** What `crew_pair` says about a writer and a reviewer. */
 export type Independence = { kind: "independent" | "unknown" | "no_check" } | { kind: "same_maker"; maker: string };
@@ -37,6 +41,7 @@ export const ROLE_WORD: Record<Role, string> = { writes: "Writes", checks: "Chec
 export const STATE: Record<ConnState, { glyph: string; word: string; tone: "ok" | "quiet" | "bad" }> = {
   ready: { glyph: "✓", word: "Ready", tone: "ok" },
   not_connected: { glyph: "○", word: "Not connected", tone: "quiet" },
+  signed_out: { glyph: "×", word: "Signed out", tone: "bad" },
   refused: { glyph: "×", word: "Key refused", tone: "bad" },
   not_available: { glyph: "–", word: "Not available", tone: "quiet" },
 };
@@ -56,7 +61,7 @@ export function optionFor(options: CrewOption[], route: string, model: string): 
   const sibling = options.find((o) => o.route === route);
   return {
     route, model, name: model, maker: "", host: sibling?.host ?? "", funding: sibling?.funding ?? "api", paid_by: sibling?.paid_by ?? "", provider: sibling?.provider ?? "",
-    state: sibling?.state ?? "not_connected", can_connect: sibling?.can_connect ?? false, open_weight: false, curated: false, suggested: [],
+    state: sibling?.state ?? "not_connected", can_connect: sibling?.can_connect ?? false, open_weight: false, curated: false, is_new: false, start: 0, suggested: [],
     input_per_mtok: null, output_per_mtok: null, context_length: null, why_not: null,
   };
 }
@@ -73,10 +78,14 @@ export function pickerGroups(options: CrewOption[], role: Role, query: string, c
   const plans = shown.filter((o) => usable(o) && o.funding === "plan");
   const live = shown.filter((o) => usable(o) && o.funding !== "plan");
   const suggested = live.filter((o) => o.suggested.includes(role));
-  const rest = live.filter((o) => !o.suggested.includes(role));
+  // Before a search only: a search is about a name, so its results stay grouped by what can be used.
+  const fresh = (o: CrewOption) => o.is_new && !words.length;
+  const others = live.filter((o) => !o.suggested.includes(role));
+  const rest = others.filter((o) => !fresh(o));
   return [
     { title: "Your plans", options: plans },
     { title: `Suggested for ${role === "writes" ? "writing" : "checking"}`, options: suggested },
+    { title: "New on OpenRouter", options: others.filter(fresh) },
     { title: "Connected", options: rest.filter((o) => o.state === "ready" && o.funding !== "local") },
     { title: "On this Mac", options: rest.filter((o) => o.funding === "local") },
     { title: "Needs a connection", options: rest.filter((o) => o.state !== "ready" && o.funding !== "local") },
@@ -120,8 +129,11 @@ export function besideLine(view: CrewOption, other: CrewOption, role: Role): { t
 export function connectFirst(writes: CrewOption, checks: CrewOption): string {
   const waiting = ([["writing", writes], ["checks", checks]] as const).filter(([, o]) => o.state !== "ready");
   if (!waiting.length) return "";
-  const providers = [...new Set(waiting.map(([, o]) => o.provider || "the service"))].join(" and ");
-  return `Connect ${providers} first, or choose a connected model for ${waiting.map(([r]) => r).join(" and ")}.`;
+  const names = (list: CrewOption[]) => [...new Set(list.map((o) => o.provider || "the service"))].join(" and ");
+  const connect = names(waiting.map(([, o]) => o).filter((o) => o.state !== "signed_out"));
+  const signIn = names(waiting.map(([, o]) => o).filter((o) => o.state === "signed_out"));
+  const first = [connect && `connect ${connect}`, signIn && `sign in to ${signIn}`].filter(Boolean).join(" and ");
+  return `${first.charAt(0).toUpperCase()}${first.slice(1)} first, or choose a connected model for ${waiting.map(([r]) => r).join(" and ")}.`;
 }
 
 /** Where a new crew starts when its default pair is not connected but other models are, such as a Claude or ChatGPT
@@ -132,7 +144,9 @@ export function startingCrew(options: CrewOption[], writes: [string, string], ch
   const ready = (o: CrewOption) => o.state === "ready" && o.funding !== "local" && !!o.model;
   if (ready(optionFor(options, ...writes)) && ready(optionFor(options, ...checks))) return null;
   const live = options.filter(ready);
-  const prefer = (role: Role, list: CrewOption[]) => list.find((o) => o.suggested.includes(role)) ?? list[0];
+  // Astra and Fable use the most of a plan, so nobody is started on one they did not choose.
+  const usual = (o: CrewOption) => !/astra|fable/.test(o.model);
+  const prefer = (role: Role, list: CrewOption[]) => list.find((o) => o.suggested.includes(role)) ?? list.filter((o) => o.start).sort((a, b) => a.start - b.start)[0] ?? list.find(usual);
   const w = prefer("writes", live);
   if (!w) return null;
   const c = prefer("checks", live.filter((o) => o.maker && o.maker !== w.maker)) ?? prefer("checks", live.filter((o) => !sameOption(o, w.route, w.model))) ?? w;

@@ -19,6 +19,17 @@ export function loadCatalog(): Promise<Catalog> {
   return cachedCatalog;
 }
 
+let refreshing: Promise<void> | null = null;
+/** Asks each connected service again for its models, and Claude Code and Codex whether they are signed in. Every
+ *  screen that lists models reads the list again if something changed. One ask at a time, however many want it. */
+export function refreshModels(): Promise<void> {
+  refreshing ??= api.call<boolean>("refresh_models")
+    .then((changed) => { if (changed) { cachedCatalog = null; window.dispatchEvent(new Event(KEYS_CHANGED)); } })
+    .catch(() => undefined)
+    .finally(() => { refreshing = null; });
+  return refreshing;
+}
+
 /** The model's readable name from the OpenRouter list or the app's defaults. */
 export function useModelName(id: string): string {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -85,6 +96,21 @@ export function useCrewData(): { data: CrewData | null; reload: () => Promise<vo
     window.addEventListener(KEYS_CHANGED, reload);
     return () => window.removeEventListener(KEYS_CHANGED, reload);
   }, []);
+  // Claude Code or Codex had not answered when the list was read. Ask once more, and read it again.
+  const askedAgain = useRef(false);
+  useEffect(() => {
+    if (data?.settled !== false || askedAgain.current) return;
+    askedAgain.current = true;
+    void refreshModels().then(reload);
+  }, [data]);
+  // A person signs in to Claude Code or Codex in Terminal and comes back here. That is when to ask again.
+  const signedOut = !!data?.options.some((o) => o.state === "signed_out");
+  useEffect(() => {
+    if (!signedOut) return;
+    const back = () => void refreshModels();
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [signedOut]);
   return { data, reload };
 }
 
@@ -168,6 +194,8 @@ export function CrewPicker({ data, role, value, other, onClose, onUse }: { data:
   useEffect(() => {
     const d = ref.current;
     if (d && !d.open) d.showModal();
+    // The list shows at once and is brought up to date while it is read, so a model released today is in it.
+    void refreshModels();
     return () => { if (d?.open) d.close(); };
   }, []);
   const o = optionFor(data.options, view.route, view.model);
@@ -217,7 +245,7 @@ export function CrewPicker({ data, role, value, other, onClose, onUse }: { data:
         </div>
       </div>
       <div className="crew-picker-foot">
-        <span className="muted small">{!off && o.state !== "ready" ? "You can use it now and connect later. Create project stays off until it is connected." : ""}</span>
+        <span className="muted small">{o.state === "signed_out" ? "You can choose it now and sign in later. Create project stays off until you have." : !off && o.state !== "ready" ? "You can use it now and connect later. Create project stays off until it is connected." : ""}</span>
         <button className="primary" disabled={off} onClick={() => onUse([o.route, o.model, value[2]])}>Use for {role}</button>
       </div>
     </dialog>

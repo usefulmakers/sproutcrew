@@ -8,8 +8,8 @@ const hero = readFileSync(new URL("../../../../website/index.html", import.meta.
 const text = (html: string) => html.replace(/<br\s*\/?>/g, " ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 
 test("the first screen's headline and line are the website hero's", () => {
-  const h1 = text(/<h1>([\s\S]*?)<\/h1>/.exec(hero)![1]);
-  const line = text(/<\/h1><p>([\s\S]*?)<\/p>/.exec(hero)![1]);
+  const h1 = text(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(hero)![1]);
+  const line = text(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/.exec(hero)![1]);
   assert.equal(headline, h1);
   assert.equal(audience, line);
 });

@@ -66,6 +66,7 @@ pub mod ledger;
 pub mod legacy;
 pub mod look;
 pub mod meters;
+pub mod model_lists;
 pub mod notes;
 pub mod notion_page;
 pub mod ocr;

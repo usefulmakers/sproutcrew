@@ -167,14 +167,15 @@ impl RoutedEngine {
         None
     }
 
-    /// Puts a safety stop from an answer's note into the latch. A person's stop request and a failure that is
-    /// worth trying again are not safety stops.
+    /// Puts a safety stop from an answer's note into the latch. A person's stop request, a tool that is signed out
+    /// and a failure that is worth trying again are not safety stops.
     fn note_stop(&self, note: &str) {
         let Some(latch) = &self.latch else {
             return;
         };
         if let Some(f) = crate::fallback::Failure::from_note(note) {
-            if !f.is_transient() && f != crate::fallback::Failure::Cancelled {
+            use crate::fallback::Failure::{Cancelled, SignedOut};
+            if !f.is_transient() && f != Cancelled && f != SignedOut {
                 latch.trip(note);
             }
         }
@@ -263,16 +264,6 @@ impl Engine for RoutedEngine {
 
 impl RoutedEngine {
     fn run_worker_routed(&mut self, req: &Request) -> WorkerResult {
-        if crate::route::is_excluded(req.model) {
-            return WorkerResult {
-                completed: false,
-                note: format!(
-                    "stopped: the model {} is excluded and is not run",
-                    req.model
-                ),
-                usage: usage_entries(req.step, req.model, None, None),
-            };
-        }
         match self.engine_for(req.route) {
             Some(e) => e.run_worker(req),
             None => WorkerResult {
@@ -284,17 +275,6 @@ impl RoutedEngine {
     }
 
     fn run_review_routed(&mut self, req: &Request, schema: &Value) -> ReviewRun {
-        if crate::route::is_excluded(req.model) {
-            return ReviewRun {
-                completed: false,
-                note: format!(
-                    "stopped: the model {} is excluded and is not run",
-                    req.model
-                ),
-                json: None,
-                usage: usage_entries(req.step, req.model, None, None),
-            };
-        }
         match self.engine_for(req.route) {
             Some(e) => e.run_review(req, schema),
             None => ReviewRun {
@@ -1684,25 +1664,15 @@ mod tests {
     }
 
     #[test]
-    fn the_routed_engine_refuses_an_excluded_model_before_any_engine_is_called() {
+    fn the_routed_engine_runs_astra_and_fable_like_any_other_model() {
         let mut e = RoutedEngine::new(Box::new(Tag("codex")), Box::new(Tag("claude")));
         let dir = std::env::temp_dir();
         let mut r = req("R1", &dir);
-        r.model = "gpt-6-astra";
-        let w = e.run_worker(&r);
-        assert!(
-            !w.completed && w.note.contains("excluded") && !w.note.contains("codex got"),
-            "{}",
-            w.note
-        );
-        let rv = e.run_review(&r, &serde_json::json!({}));
-        assert!(!rv.completed && rv.note.contains("excluded"));
-        r.model = "claude-fable-5-1";
-        r.route = "R2";
-        assert!(e.run_worker(&r).note.contains("excluded"));
-        r.model = "gpt-6.1-terra";
-        r.route = "R1";
+        r.model = "gpt-6.3-astra";
         assert_eq!(e.run_worker(&r).note, "codex got R1");
+        r.model = "claude-fable-5-2";
+        r.route = "R2";
+        assert_eq!(e.run_worker(&r).note, "claude got R2");
     }
 
     /// Writes an artifact and keeps the prompt it was given.
@@ -2093,6 +2063,40 @@ mod tests {
             before,
             "nothing else was sent"
         );
+    }
+
+    #[test]
+    fn a_signed_out_tool_pauses_only_its_own_steps_and_signing_in_is_all_it_takes() {
+        // December 24, 2026: Claude Code was signed out, so one step failed, and then four steps on other services
+        // were held until the app was reopened (docs/issues.md).
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let latch = crate::stop::StopLatch::new();
+        let note: &'static str = Box::leak(
+            crate::stop::signed_out_note("Claude Code", "run claude and sign in").into_boxed_str(),
+        );
+        let mut e = RoutedEngine::new(
+            Box::new(Says("codex ran", calls.clone())),
+            Box::new(Says(note, calls.clone())),
+        )
+        .with_route("R12", Box::new(Says("openrouter ran", calls.clone())))
+        .with_latch(latch.clone());
+        let dir = std::env::temp_dir();
+        let req = |route| Request {
+            web: false,
+            route,
+            step: "t1",
+            task_dir: &dir,
+            prompt: "p",
+            model: "m",
+            effort: "low",
+        };
+        assert!(e.run_worker(&req("R2")).note.starts_with("signed out:"));
+        assert!(latch.reason().is_none(), "no hold on AI work");
+        assert_eq!(e.run_worker(&req("R12")).note, "openrouter ran");
+        assert_eq!(e.run_worker(&req("R1")).note, "codex ran");
+        // Signed in again: the same engine runs the step, with nothing to clear.
+        e.r2 = Box::new(Says("claude ran", calls.clone()));
+        assert_eq!(e.run_worker(&req("R2")).note, "claude ran");
     }
 
     #[test]

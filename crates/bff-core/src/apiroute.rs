@@ -1014,13 +1014,6 @@ mod tests {
         for f in ["temperature", "top_p", "top_k", "tools", "stream"] {
             assert!(a.body.get(f).is_none(), "{f}");
         }
-        assert!(build(
-            Provider::Anthropic,
-            &job("claude-fable-5-1"),
-            &BOUNDS,
-            &PRICES
-        )
-        .is_err());
         assert!(build(Provider::Anthropic, &job("gpt-6-luna"), &BOUNDS, &PRICES).is_err());
 
         j.web_search = true;
@@ -1612,10 +1605,8 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_model_names_are_checked_and_excluded_models_cannot_be_reached_through_it() {
+    fn openrouter_model_names_are_checked_by_shape() {
         for bad in [
-            "openai/gpt-6-astra",
-            "anthropic/claude-fable-5",
             "x",
             "a/b/c",
             "a b/c",
@@ -1633,6 +1624,8 @@ mod tests {
             );
         }
         for good in [
+            "openai/gpt-6.3-astra",
+            "anthropic/claude-fable-5.2",
             "deepseek/deepseek-v4-flash",
             "moonshotai/kimi-k3",
             "meta-llama/llama-4-maverick",

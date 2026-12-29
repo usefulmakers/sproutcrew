@@ -22,6 +22,8 @@ pub enum Failure {
     OutsideWrite,
     PolicyViolation,
     Cancelled,
+    /// The person's own tool on this Mac is not signed in. Nothing was sent, and only that tool's steps wait.
+    SignedOut,
 }
 
 impl Failure {
@@ -68,7 +70,9 @@ impl Failure {
                 None => {}
             }
         }
-        if has("billing route") || has("not on the chatgpt route") || has("not openai") {
+        if n.starts_with(crate::stop::SIGNED_OUT) {
+            Some(Failure::SignedOut)
+        } else if has("billing route") || has("not on the chatgpt route") || has("not openai") {
             Some(Failure::BillingRouteMismatch)
         } else if has("policy violation") || has("route violation") {
             Some(Failure::PolicyViolation)
@@ -100,6 +104,11 @@ pub fn decide(plan: &Plan, role: &str, failure: &Failure, fallbacks_used: u32) -
     let Some(primary) = plan.team.iter().find(|a| a.role == role) else {
         return Decision::Refuse(format!("the role {role:?} is not on the team"));
     };
+    if *failure == Failure::SignedOut {
+        return Decision::Refuse(
+            "the tool for this step is signed out. Sign in to it, or choose another model".into(),
+        );
+    }
     if !failure.is_transient() {
         return Decision::Refuse(format!(
             "{failure:?} is a safety stop. It is a result to report, and no other route is tried"
@@ -136,19 +145,20 @@ pub fn stand_ins(team: &[Assignment]) -> Vec<Assignment> {
 
 /// A reasonable stand-in on the other route for the plan's author to review. Not used without approval.
 pub fn suggest(a: &Assignment) -> Option<Assignment> {
-    let (route, model) = match (a.route.as_str(), a.model.as_str()) {
-        ("R1", "gpt-6-luna") | ("R1", "gpt-5.6-luna") => ("R2", "claude-haiku-5-5"),
-        ("R1", "gpt-6.1-terra" | "gpt-6.1-sol" | "gpt-6-sol" | "gpt-5.6-sol" | "gpt-5.6-terra") => {
-            ("R2", "claude-sonnet-5-5")
-        }
-        ("R2", "claude-opus-5-5") => ("R1", "gpt-6.1-sol"),
-        ("R2", "claude-haiku-5-5") => ("R1", "gpt-6-luna"),
-        ("R2", "claude-sonnet-5-5") => ("R1", "gpt-6.1-terra"),
+    // By kind and not by version, so a model released later has the stand-in the one before it had.
+    let is = |kind: &str| a.model.split(['-', '.']).any(|w| w == kind);
+    let (route, model) = match a.route.as_str() {
+        "R1" if is("luna") => ("R2", "claude-haiku-5-5"),
+        "R1" if is("astra") => ("R2", "claude-opus-5-5"),
+        "R1" if is("terra") || is("sol") => ("R2", "claude-sonnet-5-5"),
+        "R2" if is("haiku") => ("R1", "gpt-6-luna"),
+        "R2" if is("sonnet") => ("R1", "gpt-6.1-terra"),
+        "R2" if is("opus") || is("fable") => ("R1", "gpt-6.1-sol"),
         // API keys stand in for each other: Anthropic for OpenAI and back.
-        ("R3", "claude-haiku-5-5") => ("R5", "gpt-6-luna"),
-        ("R3", "claude-sonnet-5-5" | "claude-opus-5-5") => ("R5", "gpt-6.1-terra"),
-        ("R5", "gpt-6-luna") => ("R3", "claude-haiku-5-5"),
-        ("R5", "gpt-6.1-terra") => ("R3", "claude-sonnet-5-5"),
+        "R3" if is("haiku") => ("R5", "gpt-6-luna"),
+        "R3" if is("sonnet") || is("opus") || is("fable") => ("R5", "gpt-6.1-terra"),
+        "R5" if is("luna") => ("R3", "claude-haiku-5-5"),
+        "R5" if is("terra") || is("sol") || is("astra") => ("R3", "claude-sonnet-5-5"),
         _ => return None,
     };
     // Keep the effort if the stand-in supports it, otherwise take the highest one it does.
@@ -320,6 +330,19 @@ mod tests {
         assert!(route::validate(&s.route, &s.model, &s.effort).is_ok());
         let s = suggest(&asg("w", "R2", "claude-haiku-5-5", "low")).unwrap();
         assert_eq!((s.route.as_str(), s.model.as_str()), ("R1", "gpt-6-luna"));
+        // A newer model of a known kind has the same stand-in as the one before it.
+        for (route, model, want) in [
+            ("R1", "gpt-6.2-sol", "claude-sonnet-5-5"),
+            ("R1", "gpt-7-luna", "claude-haiku-5-5"),
+            ("R1", "gpt-6.3-astra", "claude-opus-5-5"),
+            ("R2", "claude-fable-5-2", "gpt-6.1-sol"),
+            ("R2", "claude-opus-5-6", "gpt-6.1-sol"),
+            ("R3", "claude-sonnet-5-6", "gpt-6.1-terra"),
+            ("R5", "gpt-6.2-sol", "claude-sonnet-5-5"),
+        ] {
+            let s = suggest(&asg("w", route, model, "high")).unwrap();
+            assert_eq!(s.model, want, "{route} {model}");
+        }
         assert_eq!(suggest(&asg("w", "R1", "unknown-model", "low")), None);
         assert_eq!(suggest(&asg("w", "R3", "gpt-6-luna", "low")), None);
     }
@@ -341,6 +364,10 @@ mod tests {
                 Some(Failure::Unavailable),
             ),
             ("rate limit reached", Some(Failure::RateLimited)),
+            (
+                "signed out: Claude Code on this Mac is not signed in, so this step was not sent.",
+                Some(Failure::SignedOut),
+            ),
             (
                 "billing route stop: BillingRoute(\"x\")",
                 Some(Failure::BillingRouteMismatch),

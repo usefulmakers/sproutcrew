@@ -68,9 +68,13 @@ test("Alabaster & Rose sets every role in light and dark", () => {
   }
 });
 
-test("the splash and brand mark reference colors remain fixed", () => {
-  assert.equal(tokens.primitive.color.apricot, "#F0A76A");
-  assert.equal(tokens.primitive.color.blue, "#233F80");
+test("the splash and Approval Portal brand mark tokens match Alabaster & Rose", () => {
+  assert.equal(tokens.semantic.light["mark-leaf"], "#C82856");
+  assert.equal(tokens.semantic.light["mark-leaf-soft"], "#F07B9D");
+  assert.equal(tokens.semantic.dark["mark-leaf"], "#E84574");
+  assert.equal(tokens.semantic.dark["mark-leaf-soft"], "#F8A6BE");
+  assert.equal(tokens.semantic.light["splash-base"], "#FDFCFB");
+  assert.equal(tokens.semantic.dark["splash-base"], "#111011");
 });
 
 for (const mode of ["light", "dark"] as const) {

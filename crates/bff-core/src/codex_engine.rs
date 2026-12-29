@@ -4,7 +4,7 @@
 
 use crate::codex::{
     check_account, initialize_params, launch_args, mcp_server_names, read_only_policy,
-    shell_set_names, thread_start_params, turn_start_params, writer_policy,
+    shell_set_names, thread_start_params, turn_start_params, writer_policy, Violation,
 };
 use crate::codex_session::CodexSession;
 use crate::codex_turn::{run_turn, ItemRec, TurnOpts};
@@ -26,6 +26,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const CALL: Duration = Duration::from_secs(30);
+/// How long one question about Codex itself may take.
+const LOOK: Duration = Duration::from_secs(10);
 
 pub struct CodexEngine {
     pub codex: PathBuf,
@@ -68,8 +70,8 @@ struct TurnSpec<'a> {
 }
 
 impl CodexEngine {
-    /// Spawns the server, completes the handshake, checks the account, and gates on the limits.
-    fn connect(&self, name: &str) -> Result<(CodexSession, RateLimitState), String> {
+    /// Spawns the server and completes the handshake.
+    fn start(&self, name: &str) -> Result<CodexSession, String> {
         let cwd = self.scratch.join(name).join("cwd");
         let tmp = self.scratch.join(name).join("tmp");
         for d in [&cwd, &tmp] {
@@ -87,15 +89,25 @@ impl CodexEngine {
         // The identity is on disk before anything is sent, so a crash can be swept on the next launch.
         let _ = crate::sweep::record(&self.state_dir.join("children.jsonl"), "codex", &sup.id);
         let mut s = CodexSession::new(sup);
+        if let Err(e) = s.call("initialize", initialize_params(), CALL) {
+            s.shutdown();
+            return Err(format!("initialize: {e:?}"));
+        }
+        s.notify("initialized", None);
+        Ok(s)
+    }
+
+    /// Starts the server, checks the account, and gates on the limits.
+    fn connect(&self, name: &str) -> Result<(CodexSession, RateLimitState), String> {
+        let mut s = self.start(name)?;
         let ready = (|| -> Result<RateLimitState, String> {
-            s.call("initialize", initialize_params(), CALL)
-                .map_err(|e| format!("initialize: {e:?}"))?;
-            s.notify("initialized", None);
             let account = s
                 .call("account/read", json!({"refreshToken": false}), CALL)
                 .map_err(|e| format!("account/read: {e:?}"))?;
-            check_account(&account)
-                .map_err(|v| format!("the Codex account is not on the ChatGPT route: {v:?}"))?;
+            check_account(&account).map_err(|v| match v {
+                Violation::NoAccount => crate::stop::signed_out_note("Codex", "run codex login"),
+                v => format!("the Codex account is not on the ChatGPT route: {v:?}"),
+            })?;
             let rl = s
                 .call("account/rateLimits/read", Value::Null, CALL)
                 .map_err(|e| format!("rateLimits: {e:?}"))?;
@@ -117,28 +129,46 @@ impl CodexEngine {
         }
     }
 
+    /// What Codex says about itself: whose account it runs on, and the models it offers. No thread or turn is
+    /// started, so no model runs and nothing is used. The account's email and name are dropped here.
+    pub fn look(&self) -> crate::model_lists::Look {
+        use crate::model_lists::{Look, SignIn};
+        let mut look = Look {
+            sign_in: SignIn::Unknown,
+            models: vec![],
+        };
+        let Ok(mut s) = self.start("look") else {
+            return look;
+        };
+        if let Ok(account) = s.call("account/read", json!({"refreshToken": false}), LOOK) {
+            look.sign_in = match check_account(&account) {
+                Ok(_) => SignIn::Plan,
+                Err(Violation::NoAccount) => SignIn::SignedOut,
+                Err(_) => SignIn::NotAPlan,
+            };
+        }
+        let (mut data, mut cursor) = (Vec::new(), Value::Null);
+        // Codex gives its list in pages. A few are plenty, so a wrong answer cannot keep this going.
+        for _ in 0..5 {
+            let Ok(page) = s.call("model/list", json!({"cursor": cursor}), LOOK) else {
+                break;
+            };
+            data.extend(page["data"].as_array().cloned().unwrap_or_default());
+            cursor = page["nextCursor"].clone();
+            if !cursor.is_string() {
+                break;
+            }
+        }
+        s.shutdown();
+        look.models = crate::model_lists::codex(&Value::Array(data));
+        look
+    }
+
     /// The plan-limits answer exactly as Codex gives it, with the account ID removed, for diagnosing a reading. It
     /// sends no turn and spends nothing, and it applies no stop rule.
     pub fn raw_limits(&self) -> Result<Value, String> {
-        let cwd = self.scratch.join("limits").join("cwd");
-        let tmp = self.scratch.join("limits").join("tmp");
-        for d in [&cwd, &tmp] {
-            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-        }
-        let toml = std::fs::read_to_string(Path::new(&self.home).join(".codex/config.toml"))
-            .unwrap_or_default();
-        let args = launch_args(&mcp_server_names(&toml), &shell_set_names(&toml), false);
-        let mut spec = EnvSpec::from_ambient(&crate::tools::child_path(&self.codex), tmp);
-        spec.home = self.home.clone();
-        let env = build_child_env(&spec).map_err(|e| format!("{e:?}"))?;
-        let sup = spawn(&self.codex, &args, &env, &cwd)
-            .map_err(|e| format!("cannot start codex: {e}"))?;
-        let _ = crate::sweep::record(&self.state_dir.join("children.jsonl"), "codex", &sup.id);
-        let mut s = CodexSession::new(sup);
+        let mut s = self.start("limits")?;
         let out = (|| {
-            s.call("initialize", initialize_params(), CALL)
-                .map_err(|e| format!("initialize: {e:?}"))?;
-            s.notify("initialized", None);
             let mut rl = s
                 .call("account/rateLimits/read", Value::Null, CALL)
                 .map_err(|e| format!("rateLimits: {e:?}"))?;
@@ -178,9 +208,6 @@ impl CodexEngine {
             schema,
             writable,
         } = *q;
-        if crate::route::is_excluded(model) {
-            return Err(format!("the model {model} is excluded and is not run"));
-        }
         let (mut s, mut state) = self.connect(name)?;
         let result = (|| {
             let ts = s
@@ -304,12 +331,6 @@ impl Engine for CodexEngine {
     }
 
     fn propose_plan(&mut self, brief: &str) -> Result<(Plan, Vec<Entry>), String> {
-        if crate::route::is_excluded(&self.lead_model) {
-            return Err(format!(
-                "the model {} is excluded and is not run",
-                self.lead_model
-            ));
-        }
         let schema = plan_schema();
         let cwd = self.scratch.join("lead-cwd");
         std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
@@ -496,22 +517,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    #[test]
-    fn an_excluded_lead_model_is_refused_before_anything_starts() {
-        let d = std::env::temp_dir().join(format!("bff-codex-excl-{}", std::process::id()));
-        let mut e = CodexEngine {
-            codex: PathBuf::from("/nonexistent/codex"),
-            home: String::new(),
+    /// A stand-in `codex app-server` that answers in order: the handshake, the account, then the model list in two
+    /// pages.
+    fn fake(tag: &str, account: &str) -> CodexEngine {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("bff-codex-look-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("st")).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+D="$(dirname "$0")"
+while read -r line; do
+  echo "$line" >> "$D/calls.log"
+  case "$line" in
+    *'"initialize"'*) echo '{{"id":1,"result":{{}}}}';;
+    *'"account/read"'*) echo '{{"id":2,"result":{{"account":{account},"requiresOpenaiAuth":true}}}}';;
+    *'"cursor":"p2"'*) echo '{{"id":4,"result":{{"data":[{{"model":"gpt-6-luna","hidden":false,"supportedReasoningEfforts":[{{"reasoningEffort":"low"}}]}}],"nextCursor":null}}}}';;
+    *'"model/list"'*) echo '{{"id":3,"result":{{"data":[{{"model":"gpt-6.3-astra","hidden":false,"supportedReasoningEfforts":[{{"reasoningEffort":"high"}}]}}],"nextCursor":"p2"}}}}';;
+  esac
+done
+"#
+        );
+        let codex = d.join("codex");
+        std::fs::write(&codex, script).unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        CodexEngine {
+            codex,
+            home: d.to_string_lossy().into_owned(),
             scratch: d.join("s"),
             state_dir: d.join("st"),
-            lead_model: "gpt-6-astra".into(),
+            lead_model: "gpt-6.1-terra".into(),
             lead_effort: "medium".into(),
             timeout_secs: 5,
             cancel: Arc::new(AtomicBool::new(false)),
-        };
-        let err = e.propose_plan("Write.").unwrap_err();
-        assert!(err.contains("excluded"), "{err}");
-        assert!(!d.join("s").exists(), "nothing was started or created");
+        }
+    }
+
+    #[test]
+    fn a_look_gives_codexs_sign_in_and_every_page_of_its_models_and_starts_no_turn() {
+        use crate::model_lists::SignIn;
+        for (tag, account, want) in [
+            (
+                "plan",
+                r#"{"type":"chatgpt","planType":"pro","email":"a@b.c"}"#,
+                SignIn::Plan,
+            ),
+            ("out", "null", SignIn::SignedOut),
+            ("key", r#"{"type":"apiKey"}"#, SignIn::NotAPlan),
+        ] {
+            let e = fake(tag, account);
+            let l = e.look();
+            assert_eq!(l.sign_in, want, "{tag}");
+            let names: Vec<_> = l.models.iter().map(|m| m.name.as_str()).collect();
+            assert_eq!(names, ["gpt-6.3-astra", "gpt-6-luna"]);
+            let log = std::fs::read_to_string(e.codex.with_file_name("calls.log")).unwrap();
+            assert!(!log.contains("thread/start") && !log.contains("turn/start"));
+        }
+    }
+
+    #[test]
+    fn a_signed_out_codex_says_so_and_is_no_safety_stop() {
+        use crate::fallback::Failure;
+        let note = fake("worker-out", "null").status().unwrap_err();
+        assert!(note.starts_with("signed out: Codex"), "{note}");
+        assert_eq!(Failure::from_note(&note), Some(Failure::SignedOut));
+        let note = fake("worker-key", r#"{"type":"apiKey"}"#)
+            .status()
+            .unwrap_err();
+        assert_eq!(
+            Failure::from_note(&note),
+            Some(Failure::BillingRouteMismatch)
+        );
     }
 
     #[test]

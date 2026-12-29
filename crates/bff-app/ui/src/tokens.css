@@ -47,6 +47,7 @@
   --brand-ink: var(--ink);
   --focus: #AE1D47;
   --mark-leaf: #C82856;
+  --mark-leaf-soft: #F07B9D;
   --warn: #D97706;
   --warn-ink: #854D0E;
   --warn-fill: #FEF3C7;
@@ -68,10 +69,10 @@
   --scrim: rgb(18 14 16 / .34);
   --shadow-card: none;
   --shadow-overlay: 0 16px 48px rgb(0 0 0 / .14);
-  --brand-apricot: var(--sc-color-apricot);
-  --splash-ink: var(--sc-color-blue);
-  --splash-base: var(--sc-color-cream);
-  --splash-muted: var(--sc-color-light-ink-muted);
+  --brand-apricot: #C82856;
+  --splash-ink: #161315;
+  --splash-base: #FDFCFB;
+  --splash-muted: #564E52;
   --ui: var(--sc-type-ui);
   --mono: var(--sc-type-mono);
   --t-micro: var(--sc-type-micro);
@@ -142,7 +143,8 @@
     --accent-press: #F791AD;
     --brand-ink: var(--ink);
     --focus: #F799B3;
-    --mark-leaf: #F06A8E;
+    --mark-leaf: #E84574;
+    --mark-leaf-soft: #F8A6BE;
     --warn: #F59E0B;
     --warn-ink: #FCD34D;
     --warn-fill: #35280B;
@@ -164,10 +166,10 @@
     --scrim: rgb(0 0 0 / .62);
     --shadow-card: none;
     --shadow-overlay: 0 16px 48px rgb(0 0 0 / .52);
-    --brand-apricot: var(--sc-color-apricot);
-    --splash-ink: var(--sc-color-dark-accent-text);
-    --splash-base: var(--sc-color-dark-base);
-    --splash-muted: var(--sc-color-dark-ink-muted);
+    --brand-apricot: #E84574;
+    --splash-ink: #F4F1F2;
+    --splash-base: #111011;
+    --splash-muted: #B5ACB0;
     color-scheme: dark;
   }
 }
@@ -187,7 +189,8 @@
   --accent-press: #F791AD;
   --brand-ink: var(--ink);
   --focus: #F799B3;
-  --mark-leaf: #F06A8E;
+  --mark-leaf: #E84574;
+  --mark-leaf-soft: #F8A6BE;
   --warn: #F59E0B;
   --warn-ink: #FCD34D;
   --warn-fill: #35280B;
@@ -209,9 +212,9 @@
   --scrim: rgb(0 0 0 / .62);
   --shadow-card: none;
   --shadow-overlay: 0 16px 48px rgb(0 0 0 / .52);
-  --brand-apricot: var(--sc-color-apricot);
-  --splash-ink: var(--sc-color-dark-accent-text);
-  --splash-base: var(--sc-color-dark-base);
-  --splash-muted: var(--sc-color-dark-ink-muted);
+  --brand-apricot: #E84574;
+  --splash-ink: #F4F1F2;
+  --splash-base: #111011;
+  --splash-muted: #B5ACB0;
   color-scheme: dark;
 }

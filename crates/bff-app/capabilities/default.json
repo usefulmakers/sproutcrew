@@ -32,6 +32,7 @@
     "allow-work-running",
     "allow-terms-agreed",
     "allow-plan-routes",
+    "allow-refresh-models",
     "allow-agree-terms",
     "allow-quit-app",
     "allow-path-info",

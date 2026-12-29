@@ -22,8 +22,8 @@ pub fn plan_schema() -> Value {
 
 /// The prompt for the lead. It lists the route table so the plan only names choices that validate.
 pub fn plan_prompt(brief: &str) -> String {
-    let r1 = crate::route::models_for("R1").join(", ");
-    let r2 = crate::route::models_for("R2").join(", ");
+    let r1 = crate::route::planner_models("R1").join(", ");
+    let r2 = crate::route::planner_models("R2").join(", ");
     format!(
         "You are the lead of a small team of AI agents. Turn the brief into a plan: a short ordered list of stages, and a team with one assignment per role.\n\nBrief:\n{brief}\n\nRules:\n- Each stage has an id (lowercase, no spaces), a title, and the role that owns it.\n- Each role appears once in the team, with a route, a model, and an effort.\n- Routes: R1 runs Codex (models: {r1}). R2 runs Claude (models: {r2}).\n- Efforts: low, medium, or high for any model.\n- Prefer medium effort unless a stage clearly needs more.\n- Use as few stages and roles as the brief needs, but use specialists when the work has different parts: for software, for example, a coder, a security reviewer, a UX reviewer, and a technical writer; for analysis, an analyst, a numbers checker, and a presenter. Each specialist owns the steps that fit them.
 - Each stage has a guide: two or three sentences on what that step must produce, specific enough that a worker who sees only the brief, the files, and the earlier results can do it. Say what it reads and what it must not do. A reviewer's guide says what to check and ends with a verdict: ship, fix first, or do not ship.

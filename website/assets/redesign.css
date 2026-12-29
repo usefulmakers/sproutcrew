@@ -1,19 +1,19 @@
 :root, :root:not([data-theme="light"]) {
-  --base:#0c0e12; --raised:#191c24; --ink:#f4f1e9; --ink-muted:#b9bfcd;
-  --brand-ink:#aec3ff; --apricot:#f0a76a; --line:#373b47; --focus:#ffca90;
-  --control-bg:#20242d; --surface:#20242d; color-scheme:dark;
+  --base:#111011; --raised:#1a1719; --ink:#f4f1f2; --ink-muted:#b8aeb2;
+  --brand-ink:#f799b3; --apricot:#e84574; --line:#322c30; --focus:#f8a6be;
+  --control-bg:#221d20; --surface:#221d20; color-scheme:dark;
 }
 html { scroll-padding-top:90px; }
 body { overflow-x:visible; }
 .mast { position:sticky; top:0; z-index:8; background:var(--base); border-bottom:1px solid var(--line); }
 .shell { width:min(1200px,92%); margin:auto; display:flex; align-items:center; gap:26px; min-height:68px; }
 .identity,.mast nav,.label { display:flex; align-items:center; }
-.identity { gap:8px; color:var(--ink); text-decoration:none; font-size:22px; font-weight:700; letter-spacing:-1.2px; }
-.identity img { width:30px; height:34px; background:#f9f0df; border-radius:7px; padding:3px; }
+.identity { gap:10px; color:var(--ink); text-decoration:none; font-size:22px; font-weight:700; letter-spacing:-1.2px; }
+.identity img { width:32px; height:32px; background:#161315; border:1px solid #382e33; border-radius:8px; padding:4px; }
 .mast nav { gap:22px; margin-left:auto; }
 .mast nav a,.quiet { color:var(--ink-muted); text-decoration:none; font-size:14px; }
-.get { display:inline-flex; align-items:center; min-height:40px; padding:9px 16px; background:var(--apricot); color:#22180e; border-radius:7px; font-size:14px; font-weight:700; text-decoration:none; }
-.get:hover { background:#ffbf8c; }
+.get { display:inline-flex; align-items:center; min-height:40px; padding:9px 16px; background:#C82856; color:#FFFFFF; border-radius:7px; font-size:14px; font-weight:700; text-decoration:none; }
+.get:hover { background:#E03868; }
 .mast nav a:hover,.quiet:hover { color:var(--ink); text-decoration:underline; }
 .feature { display:grid; grid-template-columns:1.12fr 1fr; align-items:center; gap:6%; padding:36px 0; }
 .label,.board figcaption,.board li>span { font:11px/1.5 Menlo,monospace; text-transform:uppercase; letter-spacing:.1em; }

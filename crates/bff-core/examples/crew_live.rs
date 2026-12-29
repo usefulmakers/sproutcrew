@@ -70,10 +70,6 @@ fn main() {
         if !want.is_empty() && !want.iter().any(|w| w == model) {
             continue;
         }
-        if bff_core::route::is_excluded(model) {
-            println!("{model}: excluded, not run");
-            continue;
-        }
         let provider = bff_core::apiroute::Provider::OpenRouter;
         let mut engine = ApiEngine::new(
             provider,

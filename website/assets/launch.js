@@ -16,8 +16,12 @@ if (download || source || notices) {
     if (release.url !== `${base}_aarch64.dmg` || !hash(release.sha256) ||
         !material(release.materials?.source, '_mpl-sources.tar.gz') ||
         !material(release.materials?.notices, '_notices.zip')) return;
+    const attach = typeof window !== 'undefined' && typeof window.__scAttachReleaseSource === 'function' ? window.__scAttachReleaseSource : null;
     for (const [node, url] of [[download, release.url], [source, release.materials.source.url], [notices, release.materials.notices.url]]) {
-      if (node) { node.href = url; node.hidden = false; }
+      if (node) {
+        node.href = attach ? attach(url) : url;
+        node.hidden = false;
+      }
     }
     setText('#release-title', `SproutCrew ${release.version} · Free public beta`);
     setText('#sha256', release.sha256);

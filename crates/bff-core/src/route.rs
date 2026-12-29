@@ -1,6 +1,7 @@
 //! The v1 route table and assignment validation. Changing a model or effort is checked here, and an
 //! unsupported choice is explained. Data comes from M0: the Codex list is from `model/list` (N1), and
-//! the Claude list is what ran in M0.
+//! the Claude list is what ran in M0. That table is the fallback: once a provider has said which models it offers
+//! ([`crate::model_lists`]), its own list is what is offered.
 
 const ALL_CODEX: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 const API_EFFORTS: &[&str] = &["low", "medium", "high"];
@@ -37,6 +38,30 @@ const MODELS: &[Model] = &[
     Model {
         route: "R1",
         name: "gpt-6.1-terra",
+        efforts: ALL_CODEX,
+        hidden: false,
+    },
+    Model {
+        route: "R1",
+        name: "gpt-6.3-astra",
+        efforts: ALL_CODEX,
+        hidden: false,
+    },
+    Model {
+        route: "R1",
+        name: "gpt-6.2-astra",
+        efforts: ALL_CODEX,
+        hidden: false,
+    },
+    Model {
+        route: "R1",
+        name: "gpt-6.2-sol",
+        efforts: ALL_CODEX,
+        hidden: false,
+    },
+    Model {
+        route: "R1",
+        name: "gpt-6-astra",
         efforts: ALL_CODEX,
         hidden: false,
     },
@@ -149,6 +174,12 @@ const MODELS: &[Model] = &[
         efforts: &["low", "medium", "high"],
         hidden: false,
     },
+    Model {
+        route: "R2",
+        name: "claude-fable-5-2",
+        efforts: &["low", "medium", "high"],
+        hidden: false,
+    },
     // Claude through the person's own Anthropic API key.
     Model {
         route: "R3",
@@ -178,11 +209,6 @@ pub struct Unsupported(pub String);
 /// R9 (Gemini), R10 (DeepSeek), R11 (Kimi), and R12 (OpenRouter), which need a key, prices, and bounds first.
 pub fn validate(route: &str, model: &str, effort: &str) -> Result<(), Unsupported> {
     let no = |m: String| Err(Unsupported(m));
-    if is_excluded(model) {
-        return no(format!(
-            "{model} is excluded and cannot be assigned. Choose another model."
-        ));
-    }
     if ![
         "R1", "R2", "R3", "R5", "R8", "R9", "R10", "R11", "R12", "R13",
     ]
@@ -216,7 +242,15 @@ pub fn validate(route: &str, model: &str, effort: &str) -> Result<(), Unsupporte
         }
         return Ok(());
     }
-    let Some(spec) = MODELS.iter().find(|m| m.name == model && m.route == route) else {
+    if MODELS
+        .iter()
+        .any(|m| m.name == model && m.route == route && m.hidden)
+    {
+        return no(format!(
+            "{model} is hidden and is not offered for assignment."
+        ));
+    }
+    let Some(efforts) = efforts_of(route, model) else {
         if let Some(other) = MODELS.iter().find(|m| m.name == model && !m.hidden) {
             return no(format!(
                 "{model} is a {} model and is not available on {route}. Assign it on {}.",
@@ -228,25 +262,13 @@ pub fn validate(route: &str, model: &str, effort: &str) -> Result<(), Unsupporte
             models_for(route).join(", ")
         ));
     };
-    if spec.hidden {
-        return no(format!(
-            "{model} is hidden and is not offered for assignment."
-        ));
-    }
-    if !spec.efforts.contains(&effort) {
+    if !efforts.contains(&effort) {
         return no(format!(
             "{model} does not support effort {effort:?}. Supported efforts: {}.",
-            spec.efforts.join(", ")
+            efforts.join(", ")
         ));
     }
     Ok(())
-}
-
-/// Models Nitish excluded from use on October 31, 2026: Astra and Fable. They are refused wherever a model is
-/// chosen, so no plan, fallback, or API request can name them.
-pub fn is_excluded(model: &str) -> bool {
-    let m = model.to_lowercase();
-    m.contains("astra") || m.contains("fable")
 }
 
 /// The reviewer used when none is chosen: a stronger setting on the route other than the author's, because the
@@ -312,22 +334,157 @@ pub fn openrouter_name(name: &str) -> bool {
     }
 }
 
-/// Whether a model is on the route's list. OpenRouter has no fixed list, so its names are checked by shape,
-/// and an excluded name never passes.
+/// Whether a model is on the route's list. OpenRouter has no fixed list, so its names are checked by shape.
 pub fn model_known(route: &str, model: &str) -> bool {
-    if is_excluded(model) {
-        return false;
-    }
     if route == "R12" {
         return openrouter_name(model);
     }
     if route == "R13" {
         return crate::custom_ai::model_ok(model);
     }
-    models_for(route).contains(&model)
+    efforts_of(route, model).is_some()
 }
 
+/// A model as its provider lists it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Listed {
+    pub name: String,
+    pub efforts: Vec<String>,
+}
+
+type Lists = std::collections::BTreeMap<String, Vec<(&'static str, Vec<&'static str>)>>;
+
+#[cfg(not(test))]
+static LISTED: std::sync::RwLock<Lists> = std::sync::RwLock::new(Lists::new());
+
+#[cfg(not(test))]
+fn listed<T>(f: impl FnOnce(&Lists) -> T) -> T {
+    f(&LISTED.read().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(not(test))]
+fn change_listed(f: impl FnOnce(&mut Lists)) {
+    f(&mut LISTED.write().unwrap_or_else(|e| e.into_inner()))
+}
+
+// Each test has its own lists, so one that sets them does not change what another sees.
+#[cfg(test)]
+thread_local! {
+    static LISTED: std::cell::RefCell<Lists> = const { std::cell::RefCell::new(Lists::new()) };
+}
+
+#[cfg(test)]
+fn listed<T>(f: impl FnOnce(&Lists) -> T) -> T {
+    LISTED.with(|l| f(&l.borrow()))
+}
+
+#[cfg(test)]
+fn change_listed(f: impl FnOnce(&mut Lists)) {
+    LISTED.with(|l| f(&mut l.borrow_mut()))
+}
+
+/// One kept copy of a listed name. The names of models a provider lists are few and last as long as the app runs.
+fn keep(name: &str) -> &'static str {
+    static NAMES: std::sync::Mutex<std::collections::BTreeSet<&'static str>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = names.get(name) {
+        return n;
+    }
+    let n: &'static str = Box::leak(name.to_string().into_boxed_str());
+    names.insert(n);
+    n
+}
+
+/// A plain model name: lowercase letters, digits, `.` and `-`, starting with a letter. It is passed to a program as an
+/// argument and put in an address, so nothing else is taken from a provider's list.
+pub fn plain_name(name: &str) -> bool {
+    name.len() <= 80
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c))
+}
+
+/// Puts a provider's own list in use for `route`: these are the models offered from now on. A name that is not a
+/// plain model name, or that has no effort the app knows, is left out. An empty list goes back to the built-in one.
+pub fn set_listed(route: &str, models: &[Listed]) {
+    let models: Vec<_> = models
+        .iter()
+        .filter(|m| plain_name(&m.name))
+        .map(|m| (keep(&m.name), known_efforts(&m.efforts)))
+        .filter(|(_, efforts)| !efforts.is_empty())
+        .collect();
+    change_listed(|l| {
+        if models.is_empty() {
+            l.remove(route);
+        } else {
+            l.insert(route.to_string(), models);
+        }
+    });
+}
+
+pub fn known_effort(e: &str) -> bool {
+    ALL_CODEX.contains(&e)
+}
+
+/// The efforts the app has a setting for, in its own order.
+fn known_efforts(given: &[String]) -> Vec<&'static str> {
+    ALL_CODEX
+        .iter()
+        .copied()
+        .filter(|e| given.iter().any(|g| g == e))
+        .collect()
+}
+
+/// The efforts `model` can be set to on `route`: what its provider lists, or the built-in setting for a model the
+/// provider has not listed, so a plan approved on an older model still opens. Hidden models have none.
+fn efforts_of(route: &str, model: &str) -> Option<Vec<&'static str>> {
+    listed(|l| {
+        l.get(route)?
+            .iter()
+            .find(|(n, _)| *n == model)
+            .map(|(_, e)| e.clone())
+    })
+    .or_else(|| {
+        MODELS
+            .iter()
+            .find(|m| m.name == model && m.route == route && !m.hidden)
+            .map(|m| m.efforts.to_vec())
+    })
+}
+
+/// The models SproutCrew's own planner may put in a plan: built-in ones the provider still lists, or, once it lists none
+/// of those, the first two others that take every effort the planner uses. Astra and Fable use several times as much of
+/// a plan as the others, so only a person chooses them.
+pub fn planner_models(route: &str) -> Vec<&'static str> {
+    let mut offered = models_for(route);
+    offered.retain(|n| !n.contains("astra") && !n.contains("fable"));
+    let known: Vec<_> = MODELS
+        .iter()
+        .filter(|m| m.route == route && !m.hidden && offered.contains(&m.name))
+        .map(|m| m.name)
+        .collect();
+    if !known.is_empty() {
+        return known;
+    }
+    offered.retain(|n| {
+        efforts_of(route, n)
+            .is_some_and(|e| ["low", "medium", "high"].iter().all(|x| e.contains(x)))
+    });
+    offered.truncate(2);
+    offered
+}
+
+/// The models offered on a route: its provider's own list, or the built-in one until that has been read.
 pub fn models_for(route: &str) -> Vec<&'static str> {
+    if let Some(names) = listed(|l| {
+        l.get(route)
+            .map(|v| v.iter().map(|(n, _)| *n).collect::<Vec<_>>())
+    }) {
+        return names;
+    }
     MODELS
         .iter()
         .filter(|m| m.route == route && !m.hidden)
@@ -341,6 +498,28 @@ mod tests {
 
     fn why(r: Result<(), Unsupported>) -> String {
         r.unwrap_err().0
+    }
+
+    #[test]
+    fn the_planner_always_has_a_model_and_never_astra_or_fable() {
+        let l = |n: &str| Listed {
+            name: n.into(),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+        };
+        // A provider that has moved past every model the app was built with.
+        set_listed(
+            "R2",
+            &[
+                l("claude-fable-6"),
+                l("claude-opus-6"),
+                l("claude-sonnet-6"),
+                l("claude-haiku-6"),
+            ],
+        );
+        assert_eq!(planner_models("R2"), ["claude-opus-6", "claude-sonnet-6"]);
+        // While one it knows is still listed, a newer one waits for the person to choose it.
+        set_listed("R2", &[l("claude-sonnet-6"), l("claude-opus-5-5")]);
+        assert_eq!(planner_models("R2"), ["claude-opus-5-5"]);
     }
 
     #[test]
@@ -401,13 +580,17 @@ mod tests {
         let r1 = models_for("R1");
         assert!(
             r1.contains(&"gpt-6.1-terra")
-                && !r1.contains(&"gpt-6-astra")
                 && !r1.contains(&"gpt-reserve")
                 && !r1.contains(&"claude-haiku-5-5")
         );
         assert_eq!(
             models_for("R2"),
-            vec!["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
+            vec![
+                "claude-haiku-5-5",
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+                "claude-fable-5-2"
+            ]
         );
         assert_eq!(
             models_for("R9"),
@@ -418,31 +601,59 @@ mod tests {
     }
 
     #[test]
-    fn astra_and_fable_are_excluded_everywhere_a_model_is_chosen() {
+    fn astra_and_fable_are_chosen_like_any_other_model() {
+        // Nitish lifted the October 31 exclusion on December 29, 2026.
         for (route, model) in [
+            ("R1", "gpt-6.3-astra"),
+            ("R1", "gpt-6.2-astra"),
             ("R1", "gpt-6-astra"),
-            ("R5", "gpt-6-astra"),
-            ("R2", "claude-fable-5-1"),
-            ("R2", "Claude-Fable-5"),
-            ("R9", "gemini-astra"),
+            ("R2", "claude-fable-5-2"),
+            ("R12", "openai/gpt-6.3-astra"),
+            ("R12", "anthropic/claude-fable-5.2"),
         ] {
-            let e = validate(route, model, "low").unwrap_err().0;
-            assert!(e.contains("excluded"), "{route} {model}: {e}");
-            assert!(is_excluded(model));
+            assert_eq!(validate(route, model, "high"), Ok(()), "{route} {model}");
+            assert!(model_known(route, model), "{route} {model}");
         }
-        for m in [
-            "gpt-6.1-sol",
-            "gpt-6.1-terra",
-            "gpt-6-luna",
-            "claude-sonnet-5-5",
-            "claude-haiku-5-5",
-            "grok-4.7",
-        ] {
-            assert!(!is_excluded(m), "{m}");
+        // No default moves to them: they cost more, so a person chooses them.
+        for r in ["R1", "R2", "R3", "R5", "R12"] {
+            let (_, m, _) = default_reviewer_for(r);
+            let d = api_default(r).unwrap_or_default();
+            for name in [m, d] {
+                assert!(!name.contains("astra") && !name.contains("fable"), "{r}");
+            }
         }
-        for r in ["R1", "R2", "R3", "R5", "R8", "R9"] {
-            assert!(models_for(r).iter().all(|m| !is_excluded(m)), "{r}");
-        }
+    }
+
+    #[test]
+    fn a_model_the_provider_lists_can_be_chosen_with_its_own_efforts() {
+        let l = |name: &str, efforts: &[&str]| Listed {
+            name: name.into(),
+            efforts: efforts.iter().map(|e| e.to_string()).collect(),
+        };
+        assert!(validate("R1", "gpt-7-sol", "low").is_err());
+        set_listed(
+            "R1",
+            &[
+                l("gpt-7-sol", &["low", "ultra", "persistent"]),
+                l("gpt-6.1-terra", &["low", "medium", "high"]),
+                l("--config", &["low"]),
+                l("gpt-7-none", &["persistent"]),
+            ],
+        );
+        // The provider's own list is what is offered, in its order.
+        assert_eq!(models_for("R1"), vec!["gpt-7-sol", "gpt-6.1-terra"]);
+        assert_eq!(validate("R1", "gpt-7-sol", "ultra"), Ok(()));
+        assert!(validate("R1", "gpt-7-sol", "medium").is_err());
+        assert!(validate("R1", "gpt-7-sol", "persistent").is_err());
+        assert!(validate("R2", "gpt-7-sol", "low").is_err());
+        // A plan approved on a model the provider has since dropped still opens.
+        assert_eq!(validate("R1", "gpt-5.6-sol", "low"), Ok(()));
+        // SproutCrew's own planner is offered only models the app has settings for, so it never picks a new one.
+        assert_eq!(planner_models("R1"), vec!["gpt-6.1-terra"]);
+        assert!(!planner_models("R2").contains(&"claude-fable-5-2"));
+        set_listed("R1", &[]);
+        assert_eq!(models_for("R1")[0], "gpt-6.1-sol");
+        assert!(validate("R1", "gpt-7-sol", "low").is_err());
     }
 
     #[test]
@@ -520,14 +731,7 @@ mod tests {
         );
         assert!(validate("R12", "deepseek/deepseek-v4-flash", "low").is_ok());
         assert!(validate("R12", "meta-llama/llama-4-maverick", "high").is_ok());
-        for bad in [
-            "deepseek-v4-flash",
-            "a/b/c",
-            "openai/gpt-6-astra",
-            "anthropic/claude-fable-5",
-            "A/b",
-            "",
-        ] {
+        for bad in ["deepseek-v4-flash", "a/b/c", "A/b", ""] {
             assert!(validate("R12", bad, "low").is_err(), "{bad:?}");
         }
         assert!(

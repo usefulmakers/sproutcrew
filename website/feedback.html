@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Tell us what broke or what's missing — SproutCrew</title>
+<meta name="description" content="Report a bug or request a feature for the SproutCrew Mac beta. Every submission routes directly into our engineering issue tracker.">
+<link rel="canonical" href="https://www.sproutcrew.app/feedback">
+<meta name="theme-color" content="#111011">
+<link rel="icon" href="/favicon.svg?v=2.3.1" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2.3.1">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tell us what broke or what's missing — SproutCrew">
+<meta property="og:description" content="Report a bug or request a feature for the SproutCrew Mac beta. Every submission routes directly into our engineering issue tracker.">
+<meta property="og:image" content="https://www.sproutcrew.app/assets/review-board-social.jpg?v=2.3.2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/assets/portal.css?v=2.3.2">
+<style>
+.fb-form { display: grid; gap: 18px; text-align: left; }
+.fb-field { display: grid; gap: 7px; }
+.fb-field label, .fb-fieldset legend { font-size: 14px; font-weight: 600; color: var(--p-ink); }
+.fb-hint { font-size: 13px; color: var(--p-subtle); margin: 0; }
+.fb-form input[type="text"],
+.fb-form input[type="email"],
+.fb-form textarea {
+  width: 100%; font: 15px/1.5 var(--p-ui);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(17, 16, 17, 0.85);
+  color: var(--p-ink);
+  padding: 11px 14px;
+}
+.fb-form textarea { resize: vertical; min-height: 124px; }
+.fb-form input:focus-visible, .fb-form textarea:focus-visible {
+  outline: 2px solid var(--p-blush); outline-offset: 2px; border-color: var(--p-crimson);
+}
+.fb-fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.fb-radios { display: flex; flex-wrap: wrap; gap: 8px; }
+.fb-radio {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 40px; padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--p-muted); font-size: 14px; cursor: pointer;
+}
+.fb-radio:has(input:checked) {
+  border-color: var(--p-crimson);
+  background: rgba(232, 69, 116, 0.16);
+  color: #fff;
+}
+.fb-radio input { accent-color: var(--p-crimson); margin: 0; }
+.fb-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 600px) { .fb-row { grid-template-columns: 1fr; } }
+.fb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 4px; }
+.fb-actions .button:disabled { opacity: 0.55; cursor: wait; }
+.fb-status {
+  padding: 14px 16px; border-radius: 10px; font-size: 14px; line-height: 1.55;
+  border: 1px solid var(--p-line); background: #181517;
+}
+.fb-status.ok { border-color: #2f6f4e; background: #122119; color: #d8f3e3; }
+.fb-status.err { border-color: #8f3232; background: #261414; color: #f9d6d6; }
+.hp-field { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+</style>
+
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://www.sproutcrew.app/#organization","name":"SproutCrew","url":"https://www.sproutcrew.app/","logo":"https://www.sproutcrew.app/apple-touch-icon.png","email":"hello@sproutcrew.app","founder":{"@type":"Person","name":"Nitish Prasad","url":"https://www.nitishprasad.com/"},"sameAs":["https://github.com/prasadnitish/sproutcrew","https://github.com/prasadnitish","https://www.nitishprasad.com/"]}]}</script>
+</head>
+<body class="portal-body">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="p-nav">
+  <div class="p-nav-inner">
+    <a class="p-brand" href="/">
+      <img src="/assets/mark.svg?v=2.3.1" alt="">
+      <span>SproutCrew</span>
+    </a>
+    <nav class="p-links" aria-label="Primary">
+      <a href="/">Overview</a>
+      <a href="/changelog">Changelog</a>
+      <a href="/roadmap">Roadmap</a>
+      <a href="/help">Help</a>
+    </nav>
+    <a class="p-cta-sm" href="/download">Download for Mac ↗</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="p-hero p-hero-compact">
+    <div class="p-wrap-narrow p-center">
+      <span class="p-pill" data-reveal="up"><span class="p-dot"></span>Feedback</span>
+      <h1 class="p-h1" style="margin-top:20px;font-size:clamp(38px,5.6vw,64px)" data-reveal="up">
+        Tell us what <em>broke or what's missing.</em>
+      </h1>
+      <p class="p-lede" data-reveal="up" style="--delay:80ms">
+        Routed straight into our issue tracker so nothing gets lost.
+      </p>
+
+      <section class="tilt-card" data-tilt="2" data-reveal="tilt" style="--delay:140ms;margin-top:32px" aria-labelledby="fb-form-heading">
+        <h2 id="fb-form-heading" class="p-h3" style="text-align:left;margin-bottom:18px">Send feedback</h2>
+        <form id="feedback-form" class="fb-form" novalidate>
+          <fieldset class="fb-fieldset">
+            <legend>Kind</legend>
+            <div class="fb-radios">
+              <label class="fb-radio"><input type="radio" name="kind" value="auto" checked> Auto-classify</label>
+              <label class="fb-radio"><input type="radio" name="kind" value="bug"> Bug report</label>
+              <label class="fb-radio"><input type="radio" name="kind" value="feature"> Feature request</label>
+            </div>
+          </fieldset>
+
+          <div class="fb-field">
+            <label for="fb-title">Short summary</label>
+            <input id="fb-title" name="title" type="text" required minlength="4" maxlength="140" placeholder="e.g., PowerPoint chart overlaps table on narrow slide" autocomplete="off">
+          </div>
+
+          <div class="fb-field">
+            <label for="fb-details">Details</label>
+            <textarea id="fb-details" name="details" required minlength="10" maxlength="4000" placeholder="What happened, or what would make SproutCrew more useful?"></textarea>
+            <p class="fb-hint">Never paste API keys or confidential source files here.</p>
+          </div>
+
+          <div class="fb-row">
+            <div class="fb-field">
+              <label for="fb-app-version">App version (optional)</label>
+              <input id="fb-app-version" name="app_version" type="text" maxlength="32" value="2.3.1" autocomplete="off">
+            </div>
+            <div class="fb-field">
+              <label for="fb-macos">macOS version (optional)</label>
+              <input id="fb-macos" name="macos_version" type="text" maxlength="48" placeholder="e.g., macOS 15.4 on M3" autocomplete="off">
+            </div>
+          </div>
+
+          <div class="fb-field">
+            <label for="fb-email">Email for follow-up (optional)</label>
+            <input id="fb-email" name="contact_email" type="email" maxlength="120" placeholder="you@example.com" autocomplete="email">
+          </div>
+
+          <div class="hp-field" aria-hidden="true">
+            <label for="fb-hp">Leave this blank</label>
+            <input id="fb-hp" name="website_hp" type="text" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div class="fb-actions">
+            <button id="fb-submit" type="submit" class="button">Submit feedback</button>
+            <span class="fb-hint">Or email <a href="mailto:hello@sproutcrew.app">hello@sproutcrew.app</a></span>
+          </div>
+
+          <div id="fb-status" class="fb-status" role="status" aria-live="polite" hidden></div>
+        </form>
+      </section>
+
+      <div style="margin-top:20px;text-align:left" data-reveal="up">
+        <details class="p-drawer">
+          <summary>Need to attach a crash or bug log?</summary>
+          <div class="p-drawer-body">
+            <p>In SproutCrew, open <strong>Settings → About, legal &amp; help → Export a log for a bug report</strong> to save a redacted local log (never containing your files or keys) and email it to <a href="mailto:hello@sproutcrew.app">hello@sproutcrew.app</a>.</p>
+            <p>SproutCrew is provided as-is without dedicated customer support. Read our <a href="/privacy">privacy notice</a> and <a href="/terms">terms</a>.</p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="p-footer">
+  <div class="p-footer-inner">
+    <a class="p-brand" href="/">
+      <img src="/assets/mark.svg?v=2.3.1" alt="">
+      <span>SproutCrew</span>
+    </a>
+    <nav class="p-footer-nav" aria-label="Footer">
+      <a href="/getting-started">Get started</a>
+      <a href="/help">Help</a>
+      <a href="/changelog">Changelog</a>
+      <a href="/roadmap">Roadmap</a>
+      <a href="/feedback" aria-current="page">Feedback</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/roadmap#contact">Contact us</a>
+    </nav>
+    <div class="p-footer-meta">
+      <span>Made by <a href="https://www.nitishprasad.com/">Nitish Prasad</a>.</span>
+      <a href="https://usefulmakers.com/">An App by Useful Makers</a>
+      <span>© 2026 Nitish Prasad</span>
+    </div>
+  </div>
+</footer>
+
+<script defer src="/assets/feedback.js?v=2.3.4"></script>
+<script defer src="/assets/portal.js?v=2.3.3"></script>
+</body>
+</html>

@@ -160,6 +160,15 @@ fn held_reason(why: &str) -> String {
     }
 }
 
+/// How a note starts when the person's own tool is signed out. That is not a safety stop: nothing was sent and
+/// nothing could be charged. The tool is asked again before every step, so signing in to it is all it takes.
+pub const SIGNED_OUT: &str = "signed out:";
+
+/// The note for a step whose tool is signed out: which tool, how to sign in, and that other services go on.
+pub fn signed_out_note(tool: &str, how: &str) -> String {
+    format!("{SIGNED_OUT} {tool} on this Mac is not signed in, so this step was not sent. Open Terminal, {how}, then try this step again. Steps on other services are not affected.")
+}
+
 #[derive(Debug, Default)]
 pub struct Stopper {
     reason: Option<StopReason>,

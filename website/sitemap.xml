@@ -1,2 +1,16 @@
-<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.sproutcrew.app/</loc></url><url><loc>https://www.sproutcrew.app/download</loc></url><url><loc>https://www.sproutcrew.app/getting-started</loc></url><url><loc>https://www.sproutcrew.app/help</loc></url><url><loc>https://www.sproutcrew.app/changelog</loc></url><url><loc>https://www.sproutcrew.app/roadmap</loc></url><url><loc>https://www.sproutcrew.app/how-its-built</loc></url><url><loc>https://www.sproutcrew.app/privacy</loc></url><url><loc>https://www.sproutcrew.app/terms</loc></url><url><loc>https://www.sproutcrew.app/case-study</loc></url><url><loc>https://www.sproutcrew.app/software-notices</loc></url>
-<url><loc>https://www.sproutcrew.app/product-guide</loc></url></urlset>
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://www.sproutcrew.app/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/download</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/getting-started</loc><lastmod>2026-11-30</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/help</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/changelog</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/roadmap</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/how-its-built</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/privacy</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/terms</loc><lastmod>2026-11-30</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/case-study</loc><lastmod>2026-11-30</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/software-notices</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/product-guide</loc><lastmod>2026-11-30</lastmod></url>
+  <url><loc>https://www.sproutcrew.app/feedback</loc><lastmod>2026-12-29</lastmod></url>
+</urlset>

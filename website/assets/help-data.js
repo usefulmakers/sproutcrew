@@ -81,7 +81,7 @@ const helpEntries = [
     "id": "basics-11",
     "topic": "basics",
     "q": "Can I change how SproutCrew looks?",
-    "a": "Yes. In Settings, open Appearance, the first section, and choose Match this Mac, Light or Dark. SproutCrew uses one minimalist Alabaster & Rose palette tuned for long reading and review sessions in both light and dark, while keeping every word and status readable. The app icon and the start screen keep the SproutCrew blue and apricot."
+    "a": "Yes. In Settings, open Appearance, the first section, and choose Match this Mac, Light or Dark. SproutCrew uses one minimalist Alabaster & Rose palette tuned for long reading and review sessions in both light and dark, while keeping every word and status readable. The app icon and start screen use the Obsidian, Alabaster & Rose Approval Portal mark."
   },
   {
     "id": "basics-13",
@@ -207,7 +207,7 @@ const helpEntries = [
     "id": "models-7",
     "topic": "models",
     "q": "Can I use my Claude or ChatGPT subscription?",
-    "a": "Yes, through the Claude Code or Codex program on your Mac. Install the program and sign in to it yourself in Terminal, with your own Claude or ChatGPT plan (claude, then its sign-in; or codex login). Settings → Claude and ChatGPT plans shows whether SproutCrew found each program, and Look again checks after you install one. The crew picker then lists the plan's models first, under Your plans, by name (Claude Opus 5.5, GPT-6.1 Sol), so they are not mixed up with the same models on an OpenRouter key. When an approved step runs on one, SproutCrew starts that program for the step, and it uses your plan's limits. SproutCrew never sees, stores or changes your sign-in. Each step stops before it starts if a plan window shows 75 percent or more used. If Codex does not report your credit balance, a ChatGPT-plan step still runs, and the plan card warns that SproutCrew cannot tell whether it used paid Codex credits instead of your plan. Check that your provider's terms allow its plan to be used this way: that is your responsibility under the SproutCrew terms. A Grok or Gemini subscription cannot be used."
+    "a": "Yes, through the Claude Code or Codex program on your Mac. Install the program and sign in to it yourself in Terminal, with your own Claude or ChatGPT plan (claude, then its sign-in; or codex login). Settings → Claude and ChatGPT plans shows whether SproutCrew found each program and whether it is signed in, and Look again checks after you install or sign in to one. The crew picker then lists the plan's models first, under Your plans, by name (Claude Opus 5.5, GPT-6.1 Sol), so they are not mixed up with the same models on an OpenRouter key. When an approved step runs on one, SproutCrew starts that program for the step, and it uses your plan's limits. SproutCrew never sees, stores or changes your sign-in. Each step stops before it starts if a plan window shows 75 percent or more used. If Codex does not report your credit balance, a ChatGPT-plan step still runs, and the plan card warns that SproutCrew cannot tell whether it used paid Codex credits instead of your plan. Check that your provider's terms allow its plan to be used this way: that is your responsibility under the SproutCrew terms. A Grok or Gemini subscription cannot be used."
   },
   {
     "id": "own-service-1",
@@ -483,7 +483,7 @@ const helpEntries = [
     "id": "trouble-8",
     "topic": "trouble",
     "q": "Is support offered, and how do I report a bug?",
-    "a": "No customer or technical support is offered right now; SproutCrew is provided as-is and at your own risk. You can still report bugs using Settings → Export a log for a bug report and emailing hello@sproutcrew.app (never include API keys or confidential files). Reported errors are reviewed and fixed at the maker's discretion on an as-possible basis, with no guarantee of response time or resolution."
+    "a": "No customer or technical support is offered right now; SproutCrew is provided as-is and at your own risk. You can file a bug or feature request on the feedback page (sproutcrew.app/feedback), or use Settings → Export a log for a bug report and email hello@sproutcrew.app (never include API keys or confidential files). Reported errors are reviewed and fixed at the maker's discretion on an as-possible basis, with no guarantee of response time or resolution."
   },
   {
     "id": "trouble-9",
@@ -502,5 +502,17 @@ const helpEntries = [
     "topic": "trouble",
     "q": "A step failed. Can I move every step on that model to another one?",
     "a": "Yes. Choose another model on the failed step. If other steps still to run use the same model, SproutCrew asks whether to change all of them or only this one. Steps that already have results keep theirs. A new model changes the plan, so you approve it again before anything runs."
+  },
+  {
+    "id": "models-10",
+    "topic": "models",
+    "q": "A new model came out. When does it show in the picker?",
+    "a": "Usually the same day, without an app update. Opening the picker asks each connected service which models it offers. A plan's models come from Claude Code or Codex on your Mac, so if a new one is missing there, update that program first. A model listed by OpenRouter in the last 45 days, from one of the larger makers, is under New on OpenRouter; search finds the rest. With your own Anthropic, OpenAI, xAI or Gemini key, the list comes from that provider and is read again after a day. If you set your own dollar price for a key, its list does not change, because that price may not be right for a new model. Asking for a list runs no model and costs nothing. A new project still starts on the usual models while your provider offers them."
+  },
+  {
+    "id": "trouble-12",
+    "topic": "trouble",
+    "q": "The picker says Signed out, or a step stopped because Claude Code or Codex is signed out.",
+    "a": "The program is on your Mac but has no sign-in, so nothing was sent. Open Terminal and run claude and follow its sign-in, or run codex login. Come back to SproutCrew and it asks again; you do not need to restart it. If a step stopped, press Try again, or choose another model for it. Steps on other services are not affected."
   }
 ];

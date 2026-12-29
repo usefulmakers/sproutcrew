@@ -5,7 +5,7 @@ import { actionWord, besideLine, connectFirst, optionFor, pickerGroups, priceTex
 
 const o = (route: string, model: string, over: Partial<CrewOption> = {}): CrewOption => ({
   route, model, name: model, maker: "Anthropic", host: "openrouter.ai", funding: "api", paid_by: "OpenRouter key", provider: "OpenRouter", state: "ready", can_connect: true,
-  open_weight: false, curated: true, suggested: [], input_per_mtok: 1, output_per_mtok: 5, context_length: 200000, why_not: null, ...over,
+  open_weight: false, curated: true, is_new: false, start: 0, suggested: [], input_per_mtok: 1, output_per_mtok: 5, context_length: 200000, why_not: null, ...over,
 });
 const list = [
   o("R12", "anthropic/claude-haiku-5.5", { name: "Claude Haiku 5.5", suggested: ["writes"] }),
@@ -42,6 +42,36 @@ test("the person's own plans come first, by name, before the same models on a ke
   assert.ok(!titles(groups).slice(1).some((t) => t.includes("GPT-6.1 Sol")), "a plan model shows once");
   // A search for the model finds the plan first.
   assert.deepEqual(titles(pickerGroups(plans, "writes", "opus"))[0], "Your plans: Claude Opus 5.5");
+});
+
+test("models new to OpenRouter show under their own heading without a search", () => {
+  const fresh = o("R12", "openai/gpt-7-sol", { name: "GPT-7 Sol", maker: "OpenAI", is_new: true });
+  const groups = titles(pickerGroups([...list, fresh], "writes", ""));
+  assert.deepEqual(groups.slice(0, 2), ["Suggested for writing: Claude Haiku 5.5", "New on OpenRouter: GPT-7 Sol"]);
+  assert.ok(!groups.slice(2).some((t) => t.includes("GPT-7 Sol")), "it shows once");
+  // One that is suggested too stays with the suggestions.
+  assert.ok(!titles(pickerGroups([{ ...list[0], is_new: true }], "writes", "")).some((t) => t.startsWith("New")));
+});
+
+test("a signed-out tool says so, and Create stays off with the way on", () => {
+  const out = o("R2", "claude-opus-5-5", { funding: "plan", provider: "Claude Code", state: "signed_out", can_connect: false });
+  assert.deepEqual([STATE.signed_out.word, STATE.signed_out.glyph, STATE.signed_out.tone], ["Signed out", "×", "bad"]);
+  assert.equal(actionWord("signed_out"), "Change");
+  assert.equal(connectFirst(list[0], out), "Sign in to Claude Code first, or choose a connected model for checks.");
+  assert.equal(connectFirst(list[3], out), "Connect xAI and sign in to Claude Code first, or choose a connected model for writing and checks.");
+});
+
+test("a new crew on a plan starts on the usual model and not on the first one the provider lists", async () => {
+  const { startingCrew } = await import("../src/crew.ts");
+  const plan = (model: string, start = 0) => o("R1", model, { maker: "OpenAI", funding: "plan", start });
+  const crew = startingCrew([plan("gpt-7-astra"), plan("gpt-6.1-terra", 2), plan("gpt-6.1-sol", 1)], ["R12", "x/y"], ["R12", "x/z"]);
+  // With one plan and nothing else, the checker is the plan's next usual model.
+  assert.deepEqual(crew, { writes: ["R1", "gpt-6.1-sol"], checks: ["R1", "gpt-6.1-terra"] });
+  // A plan whose list has one usual model and Fable: the writer checks its own work before Fable is chosen unasked.
+  const claude = (model: string, start = 0) => o("R2", model, { maker: "Anthropic", funding: "plan", start });
+  const alone = startingCrew([claude("claude-fable-5-2"), claude("claude-opus-5-5", 1)], ["R12", "x/y"], ["R12", "x/z"]);
+  assert.deepEqual(alone, { writes: ["R2", "claude-opus-5-5"], checks: ["R2", "claude-opus-5-5"] });
+  assert.equal(startingCrew([plan("gpt-7-astra")], ["R12", "x/y"], ["R12", "x/z"]), null);
 });
 
 test("the rest of the list is found by searching, by name, ID or maker, and a search can find nothing", () => {

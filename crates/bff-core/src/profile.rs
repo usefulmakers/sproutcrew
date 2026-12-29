@@ -438,6 +438,8 @@ pub const OPEN_WEIGHT: &[Family] = &[
     },
 ];
 
+use crate::model_lists::SignIn;
+
 /// What pays for a model, in the words the crew rows and the picker show.
 pub fn paid_by(route: &str, funding: Funding) -> String {
     match (route, funding) {
@@ -469,13 +471,18 @@ pub struct CrewOption {
     pub paid_by: String,
     /// The provider to connect, as a name.
     pub provider: String,
-    /// `ready`, `not_connected`, `refused` or `not_available`.
+    /// `ready`, `not_connected`, `signed_out`, `refused` or `not_available`.
     pub state: &'static str,
     /// A key for this provider can be pasted in the picker.
     pub can_connect: bool,
     pub open_weight: bool,
     /// Shown before anything is searched for. The rest of OpenRouter's list is found by searching.
     pub curated: bool,
+    /// Listed by OpenRouter in the last few weeks. Shown under its own heading before a search.
+    pub is_new: bool,
+    /// Where a new crew starts on this route when nothing suggested is connected: 1 writes, 2 checks when no other
+    /// maker is connected, and 0 is not used to start one.
+    pub start: usize,
     /// The roles this model is suggested for: `writes`, `checks`, or neither.
     pub suggested: Vec<&'static str>,
     pub input_per_mtok: Option<f64>,
@@ -544,9 +551,10 @@ pub fn options(
     cfg: &BTreeMap<String, RouteConfig>,
     states: &[(String, crate::apiconfig::RouteState)],
     catalog: &[crate::catalog::Model],
-    // The plan routes whose own command-line tool was found on this Mac, when the bridge is on. `None` when it is
-    // off: subscriptions are then listed as not available.
-    bridged: Option<&[&str]>,
+    // The plan routes whose own command-line tool was found on this Mac, each with what the tool says about its
+    // sign-in, when the bridge is on. `None` when it is off: subscriptions are then listed as not available.
+    bridged: Option<&[(&str, SignIn)]>,
+    now: u64,
 ) -> Vec<CrewOption> {
     let state_of =
         |route: &str| state_word(states.iter().find(|(r, _)| r == route).map(|(_, s)| s));
@@ -568,6 +576,8 @@ pub fn options(
             funding: p.funding,
             open_weight: false,
             curated: true,
+            is_new: false,
+            start: 0,
             suggested: vec![],
             input_per_mtok: None,
             output_per_mtok: None,
@@ -621,12 +631,29 @@ pub fn options(
         o
     };
     out.extend(curated.iter().map(|id| openrouter(id, true)));
+    // Then what is new, so a model released this week is seen without knowing its name.
+    let new: Vec<&str> = crate::catalog::newest(catalog, now)
+        .into_iter()
+        .filter(|id| !curated.contains(id))
+        .collect();
+    out.extend(new.iter().map(|id| CrewOption {
+        is_new: true,
+        ..openrouter(id, true)
+    }));
     out.extend(
         catalog
             .iter()
-            .filter(|m| !curated.contains(&m.id.as_str()) && !m.id.starts_with("openrouter/"))
-            .map(|m| openrouter(&m.id, false)),
+            .map(|m| m.id.as_str())
+            .filter(|id| {
+                !curated.contains(id) && !new.contains(id) && !id.starts_with("openrouter/")
+            })
+            .map(|id| openrouter(id, false)),
     );
+    let start_of = |route: &str, model: &str| {
+        let usual = crate::route::planner_models(route);
+        let at = usual.iter().take(2).position(|m| *m == model);
+        at.map_or(0, |i| i + 1)
+    };
     // Direct routes with a key screen, then any other the person set up by hand.
     for route in ["R3", "R5", "R8", "R9", "R10", "R11"] {
         let set_up = states
@@ -636,7 +663,10 @@ pub fn options(
             continue;
         }
         for model in crate::route::models_for(route) {
-            out.push(make(route, model, model.to_string()));
+            out.push(CrewOption {
+                start: start_of(route, model),
+                ..make(route, model, model.to_string())
+            });
         }
     }
     // The person's own service, once they have saved one in Settings.
@@ -663,16 +693,37 @@ pub fn options(
             let mut o = make(route, model, plan_model_name(model));
             o.provider = tool.to_string();
             o.can_connect = false;
-            if found.contains(&route) {
-                o.state = "ready";
-            } else {
-                o.state = "not_connected";
-                o.why_not = Some(if route == "R1" {
-                    "Codex was not found on this Mac. Install it and sign in to it in a terminal, then open this again."
-                } else {
-                    "Claude Code was not found on this Mac. Install it and sign in to it in a terminal, then open this again."
-                });
-            }
+            o.start = start_of(route, model);
+            let said = found.iter().find(|(r, _)| *r == route).map(|(_, s)| *s);
+            let codex = route == "R1";
+            (o.state, o.why_not) = match said {
+                // A tool that did not answer in time is not called signed out. It is asked again before each step.
+                Some(SignIn::Plan | SignIn::Unknown) => ("ready", None),
+                Some(SignIn::SignedOut) => (
+                    "signed_out",
+                    Some(if codex {
+                        "Codex is on this Mac but signed out. Open Terminal, run codex login, then open this again."
+                    } else {
+                        "Claude Code is on this Mac but signed out. Open Terminal, run claude and follow its sign-in, then open this again."
+                    }),
+                ),
+                Some(SignIn::NotAPlan) => (
+                    "not_connected",
+                    Some(if codex {
+                        "Codex is signed in, but not on a ChatGPT plan. SproutCrew runs it only on a plan. Sign in with your plan in Terminal, then open this again."
+                    } else {
+                        "Claude Code is signed in, but not on a Claude plan. SproutCrew runs it only on a plan. Sign in with your plan in Terminal, then open this again."
+                    }),
+                ),
+                None => (
+                    "not_connected",
+                    Some(if codex {
+                        "Codex was not found on this Mac. Install it and sign in to it in a terminal, then open this again."
+                    } else {
+                        "Claude Code was not found on this Mac. Install it and sign in to it in a terminal, then open this again."
+                    }),
+                ),
+            };
             out.push(o);
         }
     }
@@ -691,7 +742,7 @@ mod tests {
         assert_eq!(plan_model_name("gpt-6.1-sol"), "GPT-6.1 Sol");
         assert_eq!(plan_model_name("gpt-reserve"), "GPT Reserve");
         assert_eq!(plan_model_name("codex-auto-review"), "Codex Auto Review");
-        let opts = options(&BTreeMap::new(), &[], &[], Some(&["R2"]));
+        let opts = options(&BTreeMap::new(), &[], &[], Some(&[("R2", SignIn::Plan)]), 0);
         let opus = opts
             .iter()
             .find(|o| o.route == "R2" && o.model == "claude-opus-5-5")
@@ -873,7 +924,7 @@ mod tests {
             {"id": "x-ai/grok-4.3", "name": "xAI: Grok 4.3", "pricing": {"prompt": "0.00000125", "completion": "0.0000025"}},
             {"id": "openrouter/free", "name": "Free Models Router", "pricing": {"prompt": "0", "completion": "0"}}
         ]}));
-        let all = options(&cfg, &states, &catalog, None);
+        let all = options(&cfg, &states, &catalog, None, 0);
         let find = |route: &str, model: &str| {
             all.iter()
                 .find(|o| o.route == route && o.model == model)
@@ -951,7 +1002,7 @@ mod tests {
         );
         let cfg = BTreeMap::new();
         // A build with the bridge on, Claude Code found and Codex not found.
-        let all = options(&cfg, &[], &[], Some(&["R2"]));
+        let all = options(&cfg, &[], &[], Some(&[("R2", SignIn::Plan)]), 0);
         let claude = all
             .iter()
             .find(|o| o.route == "R2" && o.model == "claude-sonnet-5-5")
@@ -977,9 +1028,74 @@ mod tests {
             .why_not
             .unwrap()
             .contains("sign in to it in a terminal"));
-        // No excluded or hidden model is offered on a plan route.
-        assert!(all.iter().all(|o| !crate::route::is_excluded(&o.model)));
+        // Fable and Astra are offered on the plan routes, and a hidden model is not.
+        for (route, model) in [("R1", "gpt-6.3-astra"), ("R2", "claude-fable-5-2")] {
+            assert!(all.iter().any(|o| o.route == route && o.model == model));
+        }
         assert!(!all.iter().any(|o| o.model == "codex-auto-review"));
+    }
+
+    #[test]
+    fn a_signed_out_tool_is_shown_as_signed_out_before_any_step_runs() {
+        let cfg = BTreeMap::new();
+        let seen = |s: SignIn| {
+            let all = options(&cfg, &[], &[], Some(&[("R2", s)]), 0);
+            let o = all.into_iter().find(|o| o.route == "R2").unwrap();
+            (o.state, o.why_not.unwrap_or_default())
+        };
+        assert_eq!(seen(SignIn::Plan), ("ready", ""));
+        // A tool that did not answer is not called signed out. The step asks it again.
+        assert_eq!(seen(SignIn::Unknown), ("ready", ""));
+        let (state, why) = seen(SignIn::SignedOut);
+        assert_eq!(state, "signed_out");
+        assert!(why.contains("run claude"), "{why}");
+        let (state, why) = seen(SignIn::NotAPlan);
+        assert_eq!(state, "not_connected");
+        assert!(why.contains("not on a Claude plan"), "{why}");
+        // The same for Codex, with its own way to sign in.
+        let all = options(&cfg, &[], &[], Some(&[("R1", SignIn::SignedOut)]), 0);
+        let codex = all.iter().find(|o| o.route == "R1").unwrap();
+        assert!(codex.why_not.unwrap().contains("codex login"));
+    }
+
+    #[test]
+    fn new_models_show_without_a_search_and_a_new_crew_never_starts_on_one() {
+        use crate::route::{set_listed, Listed};
+        let day = 24 * 60 * 60;
+        let list = serde_json::json!({"data": [
+            {"id": "openai/gpt-7-sol", "name": "OpenAI: GPT-7 Sol", "created": 99 * day, "architecture": {"output_modalities": ["text"]}},
+            {"id": "openai/gpt-5-old", "name": "OpenAI: GPT-5", "created": day, "architecture": {"output_modalities": ["text"]}},
+        ]});
+        let l = |n: &str| Listed {
+            name: n.into(),
+            efforts: vec!["low".into()],
+        };
+        set_listed(
+            "R1",
+            &[l("gpt-7-astra"), l("gpt-6.1-terra"), l("gpt-6.1-sol")],
+        );
+        let all = options(
+            &BTreeMap::new(),
+            &[],
+            &crate::catalog::parse(&list),
+            Some(&[("R1", SignIn::Plan)]),
+            100 * day,
+        );
+        let find = |r: &str, m: &str| all.iter().find(|o| o.route == r && o.model == m).unwrap();
+        let new = find("R12", "openai/gpt-7-sol");
+        assert!(new.is_new && new.curated && new.name == "GPT-7 Sol");
+        let old = find("R12", "openai/gpt-5-old");
+        assert!(!old.is_new && !old.curated);
+        // Codex's own list, in its order and by name.
+        let r1: Vec<_> = all.iter().filter(|o| o.route == "R1").collect();
+        assert_eq!(r1[0].name, "GPT-7 Astra");
+        assert!(r1.iter().all(|o| o.curated && o.state == "ready"));
+        // Astra uses the most of a plan, so a crew SproutCrew fills in starts where it did before.
+        let start: Vec<_> = r1.iter().map(|o| (o.model.as_str(), o.start)).collect();
+        assert_eq!(
+            start,
+            [("gpt-7-astra", 0), ("gpt-6.1-terra", 2), ("gpt-6.1-sol", 1)]
+        );
     }
 
     #[test]

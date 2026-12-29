@@ -2,7 +2,7 @@ import type { TermsSection } from "./termsText";
 
 /** The Privacy Policy shown both offline inside the app and on sproutcrew.app/privacy
  *  (verified word-for-word by tests/legal.test.ts). */
-export const PRIVACY_DATE = "November 28, 2026";
+export const PRIVACY_DATE = "December 29, 2026";
 
 export const PRIVACY: TermsSection[] = [
   {
@@ -10,6 +10,7 @@ export const PRIVACY: TermsSection[] = [
     paragraphs: [
       "SproutCrew stores projects, sources, results, conversations, project memory, usage records, and decision logs in this Mac’s application data folder. There is no SproutCrew account, built-in cloud sync, or SproutCrew inference server. Product analytics are off by default: if you explicitly opt in under Settings → Product analytics, the app keeps zero-identifier aggregate counts of workflow types, model families (with private custom-service model names redacted), and export formats, which you can inspect in full or clear at any time. Turning it off immediately deletes stored counts.",
       "When you start work or ask an AI question, the selected API service receives the brief and the context needed for that request. This may include source text, requirements, notes, previous results, and your question. OpenRouter receives requests and routes them to an inference provider. The service and provider’s own privacy and retention policies apply.",
+      "To keep the list of models current, the app reads OpenRouter’s public list and asks each provider you saved a key for, and Claude Code or Codex if they are on your Mac, which models they offer. These requests contain nothing from your projects.",
       "You choose the service: OpenRouter, Anthropic, OpenAI, Google Gemini, xAI, DeepSeek, Kimi, or an AI service at an address you type. An address you type receives the same brief, sources and results as any other service, so use one you trust. It must use https, except for an app running on this Mac. If you choose a model that reads images, up to four picture sources are sent with the request.",
       "If you turn on web research for a project, the research step sends your brief, and never your files, to the AI service’s search tool, which sends search queries to its search provider. The step lists every page it used. A page is fetched and kept as a source only when you choose to add it.",
       "On the review board you can choose that AI providers keep nothing. Requests then go only to OpenRouter endpoints that state they do not store prompts or answers, and steps that cannot meet this are refused. This relies on what those providers state; SproutCrew cannot verify it.",
@@ -52,7 +53,8 @@ export const PRIVACY: TermsSection[] = [
   {
     heading: "This website",
     paragraphs: [
-      "The website sets no analytics or advertising cookies, has no sign-up form, and serves its fonts and media locally. It is hosted by Cloudflare, which may process IP addresses and standard request information to operate and protect its network. Following an external link sends your browser to that service.",
+      "The website sets no analytics or advertising cookies, has no user accounts, and serves its fonts and media locally. To understand overall visits and release downloads without tracking individuals, we use cookie-free Cloudflare Web Analytics for aggregate page visits and record aggregate, zero-IP download counts by release file and referring host. It is hosted by Cloudflare, which may process IP addresses and standard request information to operate and protect its network. Following an external link sends your browser to that service.",
+      "If you submit a bug report or feature request through the website feedback page, we store the details you submit (including any optional reply email) and forward them to our issue tracker (Linear) to review and triage requests. Do not include API keys or confidential files. You may email hello@sproutcrew.app to request deletion of any feedback submission or email you sent us.",
     ],
   },
   {
@@ -108,6 +110,12 @@ export const IN_APP_FAQS: FaqItem[] = [
     topic: "Models & Plans",
     q: "Which AI services and plans can I connect?",
     a: "OpenRouter (default paid pair: Claude Sonnet 5.5 writing + Mistral Small checking, with a $5 default project cap), direct keys for Anthropic, OpenAI, Google Gemini, xAI, DeepSeek, or Kimi, any OpenAI-compatible local/hosted endpoint (such as Ollama), or your own signed-in Claude Code / Codex CLI plan.",
+  },
+  {
+    id: "models-new",
+    topic: "Models & Plans",
+    q: "A new model came out, or the picker says Signed out. What do I do?",
+    a: "Opening the picker asks each connected service which models it offers, so a new one usually shows the same day; recent OpenRouter models are under New on OpenRouter. A plan's models come from Claude Code or Codex on your Mac, so update that program if a new one is missing. Signed out means that program has no sign-in: open Terminal, run claude and follow its sign-in, or run codex login, then come back. Steps on other services are not affected.",
   },
   {
     id: "capabilities",

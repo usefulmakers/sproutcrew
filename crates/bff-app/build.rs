@@ -24,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "work_running",
     "terms_agreed",
     "plan_routes",
+    "refresh_models",
     "agree_terms",
     "quit_app",
     "path_info",

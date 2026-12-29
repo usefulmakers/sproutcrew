@@ -3,6 +3,7 @@
 use bff_core::app::App;
 use bff_core::clock::now;
 use bff_core::engine::{Engine, RoutedEngine, SubscriptionUnavailable};
+use bff_core::model_lists::SignIn;
 use bff_core::route;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -44,8 +45,11 @@ struct Shared {
     /// Where `claude` and `codex` were found. Looked for again by the connection checks and when the person
     /// chooses a program, so a tool installed after launch is picked up without a restart.
     tools: Arc<Mutex<Found>>,
+    /// What each of those two last said about its sign-in, by route. Missing until it has been asked.
+    sign_ins: Arc<Mutex<SignIns>>,
 }
 
+type SignIns = std::collections::BTreeMap<&'static str, SignIn>;
 type Found = std::collections::BTreeMap<String, (PathBuf, String)>;
 
 /// Every build may run the person's own installed, signed-in Claude Code and Codex for a plan step they approved
@@ -61,6 +65,122 @@ fn bridged(found: &Found) -> Vec<&'static str> {
         .filter(|(tool, _)| found.contains_key(*tool))
         .map(|(_, route)| route)
         .collect()
+}
+
+/// The plan routes whose tool was found, each with what the tool last said about its sign-in.
+fn plans(found: &Found, said: &SignIns) -> Vec<(&'static str, SignIn)> {
+    bridged(found)
+        .into_iter()
+        .map(|r| (r, said.get(r).copied().unwrap_or(SignIn::Unknown)))
+        .collect()
+}
+
+/// The plan routes a new plan may use. One that is signed out waits until its tool says otherwise.
+fn plans_ready(sh: &Shared) -> Vec<&'static str> {
+    let found = sh.tools.lock().expect("tools lock");
+    let said = sh.sign_ins.lock().expect("sign-ins lock");
+    plans(&found, &said)
+        .into_iter()
+        .filter(|(_, s)| matches!(s, SignIn::Plan | SignIn::Unknown))
+        .map(|(r, _)| r)
+        .collect()
+}
+
+/// One look at the tools and lists at a time, whoever asks.
+static LOOKING: Mutex<()> = Mutex::new(());
+
+/// Asks the person's own Claude Code and Codex whether they are signed in and which models they offer. No prompt is
+/// sent, no model runs, and the sign-in itself is not read. Says whether anything the picker shows has changed.
+fn look_at_tools(data: &std::path::Path, found: &Found, sign_ins: &Mutex<SignIns>) -> bool {
+    use bff_core::model_lists::{Look, Saved};
+    let home = std::env::var("HOME").unwrap_or_default();
+    let base = data.join("scratch-look");
+    let claude = found
+        .get("claude")
+        .map(|(path, _)| bff_core::claude_engine::ClaudeEngine {
+            claude: path.clone(),
+            home: home.clone(),
+            scratch: base.join("claude"),
+            state_dir: data.to_path_buf(),
+            timeout_secs: STEP_TIME_LIMIT_SECS,
+            cancel: Arc::default(),
+        });
+    let codex = found
+        .get("codex")
+        .map(|(path, _)| bff_core::codex_engine::CodexEngine {
+            codex: path.clone(),
+            home: home.clone(),
+            scratch: base.join("codex"),
+            state_dir: data.to_path_buf(),
+            lead_model: String::new(),
+            lead_effort: String::new(),
+            timeout_secs: STEP_TIME_LIMIT_SECS,
+            cancel: Arc::default(),
+        });
+    let looks: Vec<(&'static str, Look)> = std::thread::scope(|t| {
+        let claude = claude.as_ref().map(|e| t.spawn(|| ("R2", e.look())));
+        let codex = codex.as_ref().map(|e| t.spawn(|| ("R1", e.look())));
+        [codex, claude]
+            .into_iter()
+            .flatten()
+            .filter_map(|h| h.join().ok())
+            .collect()
+    });
+    let said: SignIns = looks.iter().map(|(r, l)| (*r, l.sign_in)).collect();
+    let mut changed = false;
+    {
+        let mut now_said = sign_ins.lock().expect("sign-ins lock");
+        if *now_said != said {
+            *now_said = said;
+            changed = true;
+        }
+    }
+    let mut saved = Saved::load(data);
+    // Every list in the file is put to use below, so a route priced by hand since gives its list up here too.
+    changed |= saved.keep_priced(&api_config(data));
+    for (route, look) in looks {
+        changed |= saved.put(route, look.models, now());
+    }
+    let _ = saved.store(data);
+    saved.apply();
+    changed
+}
+
+/// Asks each provider with a saved key for its models, when its list is over a day old. A route the person priced by
+/// hand keeps the built-in list: its one price may not hold for a model that was not there when they set it.
+fn refresh_key_lists(data: &std::path::Path) -> bool {
+    use bff_core::connector::Credentials;
+    let cfg = api_config(data);
+    let states = route_states(data);
+    let mut saved = bff_core::model_lists::Saved::load(data);
+    let before = saved.clone();
+    let mut changed = saved.keep_priced(&cfg);
+    for route in ["R3", "R5", "R8", "R9"] {
+        let Some(provider) = bff_core::apiroute::Provider::for_route(route) else {
+            continue;
+        };
+        let ready = states
+            .iter()
+            .any(|(r, s)| r == route && *s == bff_core::apiconfig::RouteState::Ready);
+        if !ready || !cfg.get(route).is_some_and(|c| c.token_mode) {
+            changed |= saved.forget(route);
+            continue;
+        }
+        if !saved.stale(route, now()) {
+            continue;
+        }
+        let keys = bff_core::keychain::Keychain::new();
+        let mut http = bff_core::http::HttpClient::quick(&[provider.host()]);
+        let list = keys
+            .get(provider.credential())
+            .and_then(|k| bff_core::model_lists::fetch(provider, k.token(), &mut http));
+        changed |= saved.put(route, list.unwrap_or_default(), now());
+    }
+    if saved != before {
+        let _ = saved.store(data);
+    }
+    saved.apply();
+    changed
 }
 
 fn find_tools(data: &std::path::Path) -> Found {
@@ -90,12 +210,8 @@ fn refresh_runnable(sh: &Shared) {
             .filter(|(_, st)| *st == RouteState::Ready)
             .map(|(r, _)| r),
     );
-    // A plan route whose own tool was found can run too.
-    routes.extend(
-        bridged(&sh.tools.lock().expect("tools lock"))
-            .into_iter()
-            .map(str::to_string),
-    );
+    // A plan route whose own tool was found, and is not signed out, can run too.
+    routes.extend(plans_ready(sh).into_iter().map(str::to_string));
     sh.app.lock().expect("app lock").set_runnable(routes);
 }
 
@@ -1035,6 +1151,14 @@ async fn save_key(sh: State<'_, Shared>, route: String, key: String) -> Result<V
         if !bff_core::connections::any_refused(&data) {
             latch.clear_refused_key();
         }
+        // A new key can have models the last one did not. The provider is asked with the settings lock released, so a
+        // slow answer does not hold up the rest of the app.
+        drop(_settings_guard);
+        let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lists = bff_core::model_lists::Saved::load(&data);
+        lists.forget(provider.route());
+        let _ = lists.store(&data);
+        refresh_key_lists(&data);
         Ok(())
     })
     .await??;
@@ -1144,7 +1268,7 @@ async fn openrouter_limits(
 
 /// Deletes a saved key. It still works at the provider until it is revoked there.
 #[tauri::command]
-fn remove_key(sh: State<'_, Shared>, route: String) -> Result<Value, String> {
+async fn remove_key(sh: State<'_, Shared>, route: String) -> Result<Value, String> {
     let provider = KEY_ROUTES
         .contains(&route.as_str())
         .then(|| bff_core::apiroute::Provider::for_route(&route))
@@ -1152,6 +1276,16 @@ fn remove_key(sh: State<'_, Shared>, route: String) -> Result<Value, String> {
         .ok_or("Keys for that provider are not set here")?;
     bff_core::keychain::Keychain::new().remove(provider.credential())?;
     bff_core::connections::clear(&sh.data, provider.route())?;
+    let data = sh.data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lists = bff_core::model_lists::Saved::load(&data);
+        lists.forget(provider.route());
+        let _ = lists.store(&data);
+        lists.apply();
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     refresh_runnable(&sh);
     Ok(api_routes(sh))
 }
@@ -1570,14 +1704,11 @@ fn work_running(sh: State<'_, Shared>) -> bool {
     sh.active.load(Ordering::SeqCst) > 0
 }
 
-/// The plan routes that can run on this Mac: R1 when Codex was found, R2 when Claude Code was found. With only a
+/// The plan routes that can run on this Mac: R1 for Codex and R2 for Claude Code, found and signed in. With only a
 /// plan and no API key, New project still has a service to run on.
 #[tauri::command]
 fn plan_routes(sh: State<'_, Shared>) -> Vec<String> {
-    bridged(&sh.tools.lock().expect("tools lock"))
-        .into_iter()
-        .map(str::to_string)
-        .collect()
+    plans_ready(&sh).into_iter().map(str::to_string).collect()
 }
 
 /// Whether the person has agreed to the current terms on this Mac.
@@ -2275,23 +2406,27 @@ fn start_preview(sh: State<'_, Shared>) -> Result<String, String> {
 #[tauri::command]
 async fn tools(sh: State<'_, Shared>) -> Result<Value, String> {
     let data = sh.data.clone();
-    let tools = sh.tools.clone();
+    let (tools, sign_ins) = (sh.tools.clone(), sh.sign_ins.clone());
     blocking(&sh, move || {
+        let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
         let found = find_tools(&data);
         *tools.lock().expect("tools lock") = found.clone();
-        tool_list(&data, &found)
+        look_at_tools(&data, &found, &sign_ins);
+        let said = sign_ins.lock().expect("sign-ins lock").clone();
+        tool_list(&data, &found, &said)
     })
     .await
     .inspect(|_| refresh_runnable(&sh))
 }
 
-fn tool_list(data: &std::path::Path, found: &Found) -> Value {
+fn tool_list(data: &std::path::Path, found: &Found, said: &SignIns) -> Value {
     let chosen = bff_core::tools::choices(data);
     let list: Vec<Value> = bff_core::tools::CHOOSABLE
         .iter()
         .map(|&n| {
             let (path, version) = found.get(n).cloned().unzip();
-            json!({ "name": n, "path": path, "version": version, "chosen": chosen.get(n) })
+            let route = if n == "codex" { "R1" } else { "R2" };
+            json!({ "name": n, "path": path, "version": version, "chosen": chosen.get(n), "sign_in": said.get(route) })
         })
         .collect();
     json!(list)
@@ -2301,14 +2436,17 @@ fn tool_list(data: &std::path::Path, found: &Found) -> Value {
 #[tauri::command]
 async fn choose_tool(sh: State<'_, Shared>, name: String, path: String) -> Result<Value, String> {
     let data = sh.data.clone();
-    let tools = sh.tools.clone();
+    let (tools, sign_ins) = (sh.tools.clone(), sh.sign_ins.clone());
     blocking(&sh, move || {
         let path = path.trim();
         let chosen = (!path.is_empty()).then(|| PathBuf::from(path));
         bff_core::tools::choose(&data, &name, chosen.as_deref())?;
         let found = find_tools(&data);
         *tools.lock().expect("tools lock") = found.clone();
-        Ok(tool_list(&data, &found))
+        let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+        look_at_tools(&data, &found, &sign_ins);
+        let said = sign_ins.lock().expect("sign-ins lock").clone();
+        Ok(tool_list(&data, &found, &said))
     })
     .await?
     .inspect(|_| refresh_runnable(&sh))
@@ -2318,12 +2456,14 @@ async fn choose_tool(sh: State<'_, Shared>, name: String, path: String) -> Resul
 #[tauri::command]
 async fn preflight(sh: State<'_, Shared>) -> Result<Value, String> {
     let data = sh.data.clone();
-    let latch = sh.latch.clone();
-    let tools = sh.tools.clone();
+    let (tools, sign_ins) = (sh.tools.clone(), sh.sign_ins.clone());
     blocking(&sh, move || {
+        let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
         let found = find_tools(&data);
         *tools.lock().expect("tools lock") = found.clone();
-        preflight_checks(&data, &latch, &found)
+        look_at_tools(&data, &found, &sign_ins);
+        let said = sign_ins.lock().expect("sign-ins lock").clone();
+        preflight_checks(&data, &found, &said)
     })
     .await?
     .inspect(|_| refresh_runnable(&sh))
@@ -2331,16 +2471,22 @@ async fn preflight(sh: State<'_, Shared>) -> Result<Value, String> {
 
 fn preflight_checks(
     data: &std::path::Path,
-    latch: &bff_core::stop::StopLatch,
     found: &Found,
+    said: &SignIns,
 ) -> Result<Value, String> {
     let home = std::env::var("HOME").unwrap_or_default();
-    let _ = latch;
     let ready = route_states(data)
         .iter()
         .any(|(_, st)| *st == bff_core::apiconfig::RouteState::Ready);
-    // Only whether each program is there: its sign-in is never read (docs/issues.md 157).
+    // Whether each program is there, and what it says about its sign-in. The sign-in itself is never read.
+    let on = |name: &str| said.get(if name == "codex" { "R1" } else { "R2" }).copied();
     let plan_check = |name: &str, program: &str, plan: &str, sign_in: &str| match found.get(name) {
+        Some((_, version)) if on(name) == Some(SignIn::SignedOut) => {
+            json!({"name": program, "status": "warn", "detail": format!("Found ({version}), but signed out. To use your {plan} plan, open Terminal and {sign_in}.")})
+        }
+        Some((_, version)) if on(name) == Some(SignIn::NotAPlan) => {
+            json!({"name": program, "status": "warn", "detail": format!("Found ({version}), but not signed in with a {plan} plan. SproutCrew runs it only on a plan.")})
+        }
         Some((_, version)) => {
             json!({"name": program, "status": "pass", "detail": format!("Found ({version}). Steps on your {plan} plan can run. SproutCrew does not read your sign-in.")})
         }
@@ -2348,7 +2494,9 @@ fn preflight_checks(
             json!({"name": program, "status": "warn", "detail": format!("Not found. To use your {plan} plan, install {program} and {sign_in} in Terminal.")})
         }
     };
-    let plans = !bridged(found).is_empty();
+    let plans = plans(found, said)
+        .iter()
+        .any(|(_, s)| matches!(s, SignIn::Plan | SignIn::Unknown));
     let typst = bff_core::typst::detect_in(&bff_core::typst::candidate_paths(&home));
     let free_bytes = std::process::Command::new("/bin/df")
         .env_clear()
@@ -2409,17 +2557,51 @@ fn crew_pair(sh: State<'_, Shared>, writer: [String; 3], reviewer: [String; 3]) 
 async fn crew_options(sh: State<'_, Shared>) -> Result<Value, String> {
     let data = sh.data.clone();
     let found = sh.tools.lock().expect("tools lock").clone();
+    let sign_ins = sh.sign_ins.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (models, _, _) = catalog_with(&data, false);
         let cfg = api_config(&data);
-        let plan_routes = BRIDGE.then(|| bridged(&found));
+        // The look that starts with the app usually takes a second or two. Waiting for it here keeps a signed-out
+        // tool from showing as Ready first.
+        let begun = std::time::Instant::now();
+        let asked = || !sign_ins.lock().expect("sign-ins lock").is_empty();
+        while !bridged(&found).is_empty() && !asked() && begun.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let settled = bridged(&found).is_empty() || asked();
+        let said = sign_ins.lock().expect("sign-ins lock").clone();
+        let plan_routes = BRIDGE.then(|| plans(&found, &said));
         json!({
-            "options": bff_core::profile::options(&cfg, &route_states(&data), &models, plan_routes.as_deref()),
+            // False when the tools had not answered yet, so the window asks once more.
+            "settled": settled,
+            "options": bff_core::profile::options(&cfg, &route_states(&data), &models, plan_routes.as_deref(), now()),
             "pairs": bff_core::profile::PAIRS.iter().map(|(w, c)| json!({"writes": ["R12", w], "checks": ["R12", c]})).collect::<Vec<_>>(),
         })
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Asks again which models each connected service offers and whether Claude Code and Codex are signed in, so the
+/// picker is current without a restart or an app update. Says whether anything it shows has changed.
+#[tauri::command]
+async fn refresh_models(sh: State<'_, Shared>) -> Result<bool, String> {
+    let data = sh.data.clone();
+    let (tools, sign_ins) = (sh.tools.clone(), sh.sign_ins.clone());
+    let changed = tauri::async_runtime::spawn_blocking(move || {
+        let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+        let found = find_tools(&data);
+        *tools.lock().expect("tools lock") = found.clone();
+        let mut changed = look_at_tools(&data, &found, &sign_ins);
+        changed |= refresh_key_lists(&data);
+        let had = bff_core::catalog::load(&data).map(|s| s.fetched_at);
+        let has = bff_core::catalog::ensure(&data, now(), |t| fetch_catalog(t, true));
+        changed | (has.is_some() && has.map(|s| s.fetched_at) != had)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    refresh_runnable(&sh);
+    Ok(changed)
 }
 
 /// One starting model for each open-weight family, with its maker and the terms its weights are released under.
@@ -2706,6 +2888,7 @@ fn main() {
                 spend: Arc::new(Mutex::new(spend)),
                 tokens: Arc::new(Mutex::new(tokens)),
                 tools: Arc::new(Mutex::new(find_tools(&data))),
+                sign_ins: Arc::default(),
                 data,
                 cancel: Arc::new(AtomicBool::new(false)),
                 hold: bff_core::app::RunHold::new(active.clone()),
@@ -2719,7 +2902,20 @@ fn main() {
                     c
                 })),
             });
+            // The lists each provider gave last time, then a fresh look at the person's own tools. No key is read here.
+            let data = app.state::<Shared>().data.clone();
+            let mut lists = bff_core::model_lists::Saved::load(&data);
+            lists.keep_priced(&api_config(&data));
+            lists.apply();
             refresh_runnable(&app.state::<Shared>());
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let sh = handle.state::<Shared>();
+                let _one = LOOKING.lock().unwrap_or_else(|e| e.into_inner());
+                let found = sh.tools.lock().expect("tools lock").clone();
+                look_at_tools(&sh.data, &found, &sh.sign_ins);
+                refresh_runnable(&sh);
+            });
             // Prices for the plan screen: fetches the public model list when there is none, and refreshes one over a
             // day old. Done here so the list is usually saved before anyone reaches a plan. No key is read here.
             let list_dir = app.state::<Shared>().data.clone();
@@ -2925,6 +3121,7 @@ fn main() {
             work_running,
             terms_agreed,
             plan_routes,
+            refresh_models,
             agree_terms,
             quit_app,
             path_info,

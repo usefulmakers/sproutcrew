@@ -49,6 +49,12 @@ pub struct Model {
     /// `None` is unknown, and lists saved before November 27, 2026 do not have it.
     #[serde(default)]
     pub max_output: Option<u64>,
+    /// When OpenRouter listed the model, in seconds. Lists saved before December 29, 2026 do not have it.
+    #[serde(default)]
+    pub created: Option<u64>,
+    /// The model answers in text and nothing else, so it is one that can write or check.
+    #[serde(default)]
+    pub text_only: bool,
 }
 
 /// A price string in dollars per token as dollars per million tokens. Missing, unreadable or negative is unknown.
@@ -62,7 +68,7 @@ fn per_million(v: &Value) -> Option<f64> {
     Some((per_token * 1_000_000.0 * 1_000_000.0).round() / 1_000_000.0)
 }
 
-/// Every model in the list the app can send to. Names the app refuses (by shape, or excluded) are left out.
+/// Every model in the list the app can send to. Names the app refuses by shape are left out.
 pub fn parse(list: &Value) -> Vec<Model> {
     let mut models: Vec<Model> = list["data"]
         .as_array()
@@ -99,12 +105,47 @@ pub fn parse(list: &Value) -> Vec<Model> {
                 max_output: m["top_provider"]["max_completion_tokens"]
                     .as_u64()
                     .filter(|n| *n > 0),
+                created: m["created"].as_u64().filter(|n| *n > 0),
+                text_only: m["architecture"]["output_modalities"] == serde_json::json!(["text"]),
             })
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     models.dedup_by(|a, b| a.id == b.id);
     models
+}
+
+/// The makers whose new models are shown before a search: those behind the suggested models and the open-weight
+/// families, and the other large ones. A new model from anyone else is found by searching.
+const NEW_FROM: &[&str] = &[
+    "anthropic",
+    "openai",
+    "google",
+    "x-ai",
+    "mistralai",
+    "deepseek",
+    "qwen",
+    "meta",
+    "meta-llama",
+    "z-ai",
+    "minimax",
+    "moonshotai",
+];
+const NEW_FOR_SECS: u64 = 45 * 24 * 60 * 60;
+const NEW_AT_MOST: usize = 20;
+
+/// The models to show as new, newest first: text models from a large maker, listed in the last 45 days. Variants of
+/// a model, such as `:batch`, are left to the search.
+pub fn newest(models: &[Model], now: u64) -> Vec<&str> {
+    let mut new: Vec<(u64, &str)> = models
+        .iter()
+        .filter(|m| m.text_only && !m.id.contains(':') && NEW_FROM.contains(&m.maker.as_str()))
+        .filter_map(|m| Some((m.created?, m.id.as_str())))
+        .filter(|(at, _)| now.saturating_sub(*at) <= NEW_FOR_SECS)
+        .collect();
+    new.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    new.truncate(NEW_AT_MOST);
+    new.into_iter().map(|(_, id)| id).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,7 +159,9 @@ impl Saved {
         // A list saved before output limits were kept is fetched again, so requests can be held to them.
         let no_limits =
             !self.models.is_empty() && self.models.iter().all(|m| m.max_output.is_none());
-        no_limits || now.saturating_sub(self.fetched_at) > MAX_AGE_SECS
+        // The same for a list saved before dates were kept, so new models can be shown as new.
+        let no_dates = !self.models.is_empty() && self.models.iter().all(|m| m.created.is_none());
+        no_limits || no_dates || now.saturating_sub(self.fetched_at) > MAX_AGE_SECS
     }
 
     /// The output tokens to ask `model` for: `bound`, or less when the model allows less (docs/issues.md 162).
@@ -209,6 +252,8 @@ pub fn offline() -> Vec<Model> {
             free: id == "openrouter/free",
             sees_images: false,
             max_output: None,
+            created: None,
+            text_only: true,
         })
         .collect()
 }
@@ -220,7 +265,7 @@ mod tests {
 
     fn list() -> Value {
         json!({"data": [
-            {"id": "baidu/ernie-5.5-flash-preview", "name": "Baidu: ERNIE 5.5", "context_length": 1024000,
+            {"id": "baidu/ernie-5.5-flash-preview", "name": "Baidu: ERNIE 5.5", "context_length": 1024000, "created": 50,
              "architecture": {"input_modalities": ["text", "image"]}, "top_provider": {"max_completion_tokens": 65536},
              "pricing": {"prompt": "0.00000028", "completion": "0.00000113"}},
             {"id": "openrouter/auto", "name": "Auto Router", "context_length": 2000000,
@@ -247,6 +292,42 @@ mod tests {
         assert_eq!(ernie.context_length, Some(1_024_000));
         assert_eq!(ernie.maker, "baidu");
         assert!(ernie.sees_images);
+    }
+
+    #[test]
+    fn the_newest_text_models_from_the_large_makers_are_found_by_their_date() {
+        let day = 24 * 60 * 60;
+        let now = 1_000 * day;
+        let m = |id: &str, days: u64, out: Value| json!({"id": id, "name": id, "created": now - days * day, "architecture": {"output_modalities": out}});
+        let text = || json!(["text"]);
+        let mut data = vec![
+            m("openai/gpt-7-sol", 3, text()),
+            m("anthropic/claude-opus-6", 1, text()),
+            m("anthropic/claude-opus-6:batch", 1, text()),
+            m("google/gemini-paint-5", 2, json!(["image", "text"])),
+            m("someone/small-lab-1", 1, text()),
+            m("openai/gpt-6-luna", 46, text()),
+        ];
+        assert_eq!(
+            newest(&parse(&json!({"data": data})), now),
+            ["anthropic/claude-opus-6", "openai/gpt-7-sol"]
+        );
+        // A busy month does not fill the picker.
+        data = (0..40)
+            .map(|i| m(&format!("qwen/qwen-{i}"), 5, text()))
+            .collect();
+        assert_eq!(newest(&parse(&json!({"data": data})), now).len(), 20);
+    }
+
+    #[test]
+    fn a_list_saved_without_dates_is_fetched_again() {
+        let mut saved = Saved {
+            fetched_at: 100,
+            models: parse(&list()),
+        };
+        assert!(!saved.stale(100));
+        saved.models.iter_mut().for_each(|m| m.created = None);
+        assert!(saved.stale(100));
     }
 
     #[test]
@@ -433,7 +514,7 @@ mod tests {
     #[test]
     fn a_model_is_asked_for_no_more_output_than_it_allows() {
         let list = serde_json::json!({"data": [
-            {"id": "google/gemma-4-31b-it", "name": "Gemma", "context_length": 262144, "top_provider": {"max_completion_tokens": 16384},
+            {"id": "google/gemma-4-31b-it", "name": "Gemma", "created": 50, "context_length": 262144, "top_provider": {"max_completion_tokens": 16384},
              "pricing": {"prompt": "0.0000004", "completion": "0.0000004"}},
             {"id": "anthropic/claude-haiku-5.5", "name": "Haiku", "context_length": 1000000, "top_provider": {"max_completion_tokens": 128000},
              "pricing": {"prompt": "0.0000001", "completion": "0.0000005"}},

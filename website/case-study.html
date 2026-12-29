@@ -1,1 +1,178 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Sprout Crew — Technical case study</title><meta name="description" content="Sprout Crew runs your crew of AI agents — Claude, Codex, and whoever ships next — in one place. You approve the plan, and the approval actually binds: change anything material and it invalidates itself. Agents review each other&#x27;s work across providers, dangerous actions are scoped out before a run starts, and every run distinguishes reported cost from estimates and unknowns."><link rel="canonical" href="https://www.sproutcrew.app/case-study"><meta name="theme-color" content="#F7F3EC"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/launch.css"><meta property="og:type" content="website"><meta property="og:title" content="The review board for your AI agents."><meta property="og:description" content="Sprout Crew runs your crew of AI agents — Claude, Codex, and whoever ships next — in one place. You approve the plan, and the approval actually binds: change anything material and it invalidates itself. Agents review each other&#x27;s work across providers, dangerous actions are scoped out before a run starts, and every run distinguishes reported cost from estimates and unknowns."><meta property="og:image" content="https://www.sproutcrew.app/assets/review-board-social.jpg"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="/assets/redesign.css"><link rel="stylesheet" href="/assets/studies.css"><link rel="stylesheet" href="/assets/studio.css"></head><body class="studio"><header class="mast"><div class="shell"><a class="identity" href="/"><img src="/assets/mark.svg" alt="">SproutCrew</a><nav aria-label="Primary"><a href="/">Overview</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/help">Help</a></nav><a class="get" href="/download">Download Mac beta</a></div></header><main id="main" class="wrap case-study"><h1>The review board for your AI agents.</h1><h2>The problem</h2><p>You have customer interview notes, a product question and a recommendation to write. An AI draft helps with the words. You still need to inspect its evidence, resolve a second opinion and explain the decisions behind the final document.</p><p>Sprout Crew puts the execution plan, review findings and decision history in one Mac workspace. You choose the providers and approve the scope before execution.</p><h2>The architecture</h2><p>React presents the brief, editable plan, review board, and exports. Tauri commands call a local Rust core. SQLite records decisions and task history. No hosted application backend or model gateway is required.</p><ul><li>Approval binding: the approved scope binds the plan and action policy. Changes require a new approval. Planning requests themselves consume allowance.</li><li>Peer review: work passes through the Rust router; a different provider is the preferred second opinion. One API provider can perform a labelled second pass.</li><li>Untrusted inputs: fenced source material and transitive-origin types support separation of data from authority. Prompt fencing does not prove immunity to injection. App-owned action decisions come from Rust policy, not model prose.</li><li>Ledger: API dollars, plan-window percentage, and tokens stay separate. Unknown is never zero. Configured request bounds are reserved before spending. Token-only routes do not impose a dollar cap. The repository&#x27;s 50% live-check stop overrides the proposed 85% threshold.</li><li>Secrets: application API keys live in macOS Keychain under <code>sproutcrew</code>, are masked, and are retrieved at send time.</li></ul><p>Code-level checks cover app-owned actions. This is not an operating-system sandbox for a third-party CLI. Subscription CLI routes remain disabled in the launch candidate; users bring OpenRouter or direct provider API keys. Arbitrary shell and dependency installs stay disabled until isolation is proven.</p><figure aria-labelledby="architecture-caption"><svg viewBox="0 0 840 260" role="img" aria-labelledby="arch-title arch-desc"><title id="arch-title">Local app architecture</title><desc id="arch-desc">A React workspace calls Tauri commands. The Rust core checks approval, action policy and reservations, records decisions in SQLite, and sends bounded requests to API providers. There is no hosted application backend.</desc><g fill="var(--raised)" stroke="var(--brand-ink)" stroke-width="2"><rect x="10" y="80" width="160" height="90" rx="12"/><rect x="210" y="80" width="155" height="90" rx="12"/><rect x="405" y="60" width="200" height="130" rx="12"/><rect x="655" y="15" width="170" height="90" rx="12"/><rect x="655" y="155" width="170" height="90" rx="12"/></g><g stroke="var(--brand-ink)" stroke-width="3"><path d="M170 125H210M365 125H405M605 100L655 60M605 150L655 200"/></g><g fill="var(--ink)" font-family="system-ui,sans-serif" font-size="18" text-anchor="middle"><text x="90" y="120">React workspace</text><text x="90" y="147" font-size="14">Plan · review · export</text><text x="287" y="128">Tauri commands</text><text x="505" y="99">Rust core</text><text x="505" y="130" font-size="14">Approval · policy · budget</text><text x="505" y="156" font-size="14">Typed action authority</text><text x="740" y="51">SQLite journal</text><text x="740" y="78" font-size="14">Local decision history</text><text x="740" y="190">Provider APIs</text><text x="740" y="217" font-size="14">Your Keychain keys</text></g></svg><figcaption id="architecture-caption">The backend runs locally in Rust. Provider APIs receive the selected request context.</figcaption></figure><h3>Code work lands as a diff</h3><p>API-backed Builder steps draft in separate git worktrees. Exact base and patch hashes bind each review. Stale patches require a new reconciled draft. Dependency installation and generated tests remain blocked until process, filesystem and network isolation are proven.</p><h2>A recorded run</h2><p>A recorded walkthrough will be added after the native app capture is reviewed. The current website does not claim a live demonstration.</p><h2>What the build demonstrates</h2><p>Sprout Crew is a Mac app that runs a crew of AI agents — Claude, Codex, and others — under supervision. You approve the plan, and the approval is a hash: change anything material and it invalidates itself. Agents review each other&#x27;s work across providers, untrusted content is kept separate from action authority, and every run carries an honest, three-meter cost ledger that reserves budget before it spends. It exists because the documented failure mode of agents isn&#x27;t weakness — it&#x27;s irreversibility without a checkpoint. Sprout Crew is the checkpoint.</p><p>This is an implementation case study, not a benchmark of review quality or a claim that every model finding is correct.</p><h2>Computer use</h2><p>Screen capture and browser or desktop control are outside this build. The approved route configuration disables computer and browser use. Source-page imports, static previews and later MCP connections do not provide that capability.</p></main><footer class="wrap"><a href="mailto:hello@sproutcrew.app">hello@sproutcrew.app</a><a href="/roadmap#contact">Contact us</a></footer></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Inside the build: Architecture Study — SproutCrew</title>
+<meta name="description" content="Local Rust core, approval enforcement, independent cross-provider checks, and spending bounds inside the SproutCrew Mac app.">
+<link rel="canonical" href="https://www.sproutcrew.app/case-study">
+<meta name="theme-color" content="#111011">
+<link rel="icon" href="/favicon.svg?v=2.3.1" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2.3.1">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Inside the build: Architecture Study — SproutCrew">
+<meta property="og:description" content="Local Rust core, approval enforcement, independent cross-provider checks, and spending bounds inside the SproutCrew Mac app.">
+<meta property="og:image" content="https://www.sproutcrew.app/assets/review-board-social.jpg?v=2.3.2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/assets/portal.css?v=2.3.2">
+<style>
+.arch-card { padding: clamp(20px, 3vw, 34px); margin-top: 36px; }
+.arch-card svg { width: 100%; height: auto; display: block; }
+.arch-cap { margin: 14px 0 0; font-size: 13px; color: var(--p-subtle); text-align: center; }
+</style>
+
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://www.sproutcrew.app/#organization","name":"SproutCrew","url":"https://www.sproutcrew.app/","logo":"https://www.sproutcrew.app/apple-touch-icon.png","email":"hello@sproutcrew.app","founder":{"@type":"Person","name":"Nitish Prasad","url":"https://www.nitishprasad.com/"},"sameAs":["https://github.com/prasadnitish/sproutcrew","https://github.com/prasadnitish","https://www.nitishprasad.com/"]},{"@type":"Article","headline":"Inside the build.","description":"Local Rust core, approval enforcement, independent cross-provider checks, and spending bounds inside the SproutCrew Mac app.","datePublished":"2026-11-09","dateModified":"2026-11-29","url":"https://www.sproutcrew.app/case-study","author":{"@type":"Person","name":"Nitish Prasad","url":"https://www.nitishprasad.com/"},"publisher":{"@id":"https://www.sproutcrew.app/#organization"}}]}</script>
+</head>
+<body class="portal-body">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="p-nav">
+  <div class="p-nav-inner">
+    <a class="p-brand" href="/">
+      <img src="/assets/mark.svg?v=2.3.1" alt="">
+      <span>SproutCrew</span>
+    </a>
+    <nav class="p-links" aria-label="Primary">
+      <a href="/">Overview</a>
+      <a href="/changelog">Changelog</a>
+      <a href="/roadmap">Roadmap</a>
+      <a href="/help">Help</a>
+    </nav>
+    <a class="p-cta-sm" href="/download">Download for Mac ↗</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="p-hero p-hero-compact">
+    <div class="p-wrap p-center">
+      <span class="p-pill" data-reveal="up"><span class="p-dot"></span>Architecture</span>
+      <h1 class="p-h1" style="margin-top:20px;font-size:clamp(40px,6vw,70px)" data-reveal="up">
+        Inside <em>the build.</em>
+      </h1>
+      <p class="p-lede" data-reveal="up" style="--delay:80ms">
+        A local Rust engine enforces every plan, permission, and spending cap on your Mac — with no cloud backend in between.
+      </p>
+
+      <figure class="tilt-card arch-card" data-tilt="3" data-reveal="tilt" style="--delay:140ms" aria-labelledby="architecture-caption">
+        <svg viewBox="0 0 840 240" role="img" aria-labelledby="arch-title arch-desc">
+          <title id="arch-title">SproutCrew local Mac architecture</title>
+          <desc id="arch-desc">React workspace calls Tauri commands into a local Rust core that enforces approvals, policy, and budgets, writes to SQLite, and sends bounded requests to your AI providers.</desc>
+          <g fill="#1B1619" stroke="rgba(248,166,190,0.42)" stroke-width="1.5">
+            <rect x="10" y="70" width="160" height="90" rx="14"/>
+            <rect x="210" y="70" width="150" height="90" rx="14"/>
+            <rect x="400" y="50" width="205" height="130" rx="14" stroke="#E84574" stroke-width="2"/>
+            <rect x="650" y="14" width="175" height="86" rx="14"/>
+            <rect x="650" y="138" width="175" height="86" rx="14"/>
+          </g>
+          <g stroke="#F8A6BE" stroke-width="2" stroke-linecap="round">
+            <path d="M170 115H210M360 115H400M605 90L650 58M605 140L650 180"/>
+          </g>
+          <g fill="#F4F1F2" font-family="DM Sans, system-ui, sans-serif" font-size="16" font-weight="600" text-anchor="middle">
+            <text x="90" y="110">React UI</text>
+            <text x="90" y="134" font-size="12" fill="#B8AEB2" font-weight="400">Board · Plan · Exports</text>
+            <text x="285" y="120">Tauri bridge</text>
+            <text x="502" y="92" fill="#F8A6BE">Rust core</text>
+            <text x="502" y="118" font-size="12" fill="#F4F1F2" font-weight="400">Approval · Policy · Limits</text>
+            <text x="502" y="140" font-size="12" fill="#B8AEB2" font-weight="400">Local file &amp; data engine</text>
+            <text x="737" y="50">Local SQLite</text>
+            <text x="737" y="74" font-size="12" fill="#B8AEB2" font-weight="400">Projects &amp; decision log</text>
+            <text x="737" y="174">Your AI providers</text>
+            <text x="737" y="198" font-size="12" fill="#B8AEB2" font-weight="400">Keys or signed-in plans</text>
+          </g>
+        </svg>
+        <figcaption id="architecture-caption" class="arch-cap">Everything runs locally on your Mac. Providers receive only the context required for each approved step.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="p-section">
+    <div class="p-wrap">
+      <div class="p-grid-2">
+        <article class="tilt-card" data-tilt="4" data-reveal="tilt">
+          <span class="beat-num">01 / ENFORCEMENT</span>
+          <h2 class="p-h3">Approvals invalidate if anything changes.</h2>
+          <p class="p-sub">Edit a step, model, or permission and the app asks you to approve again.</p>
+          <details class="p-inline">
+            <summary>Technical details</summary>
+            <div class="p-inline-body">
+              <p>The Rust core binds each approval to the exact plan, action policy, and source set. Model text is treated strictly as untrusted data and can never grant itself a permission or trigger a write.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="tilt-card" data-tilt="4" data-reveal="tilt" style="--delay:80ms">
+          <span class="beat-num">02 / SECOND CHECK</span>
+          <h2 class="p-h3">Independent cross-provider review.</h2>
+          <p class="p-sub">One company's model drafts; another company's model audits the result.</p>
+          <details class="p-inline">
+            <summary>Technical details</summary>
+            <div class="p-inline-body">
+              <p>Every step passes through the local router, keeping writer and checker roles distinct. Reviewing models are read-only and return structured verdicts with cited evidence rather than silently rewriting files.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="tilt-card" data-tilt="4" data-reveal="tilt" style="--delay:160ms">
+          <span class="beat-num">03 / SPENDING BOUNDS</span>
+          <h2 class="p-h3">Three separate meters. Unknown is never zero.</h2>
+          <p class="p-sub">Dollars, tokens, and plan allowances stay distinct and reserve before dispatch.</p>
+          <details class="p-inline">
+            <summary>Technical details</summary>
+            <div class="p-inline-body">
+              <p>Paid OpenRouter steps reserve their maximum possible cost against the project cap ($5 default) before dispatch and refuse unpriced requests. Token limits guard other API routes; plan steps pause if a window reaches 75%.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="tilt-card" data-tilt="4" data-reveal="tilt" style="--delay:240ms">
+          <span class="beat-num">04 / BOUNDARIES</span>
+          <h2 class="p-h3">No screen control. No silent shell commands.</h2>
+          <p class="p-sub">Code work lands as reviewable diffs — never unapproved commands on your Mac.</p>
+          <details class="p-inline">
+            <summary>Technical details</summary>
+            <div class="p-inline-body">
+              <p>SproutCrew never captures your screen or operates other desktop apps. Optional code projects draft inside isolated worktrees with diff review, and arbitrary shell commands or dependency installs remain blocked.</p>
+            </div>
+          </details>
+        </article>
+      </div>
+
+      <div class="p-wrap-narrow p-center" style="margin-top:48px" data-reveal="up">
+        <div class="p-actions">
+          <a class="p-btn" href="/download">Download for Mac — Free ↗</a>
+          <a class="p-btn-ghost" href="/how-its-built">How it is built →</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="p-footer">
+  <div class="p-footer-inner">
+    <a class="p-brand" href="/">
+      <img src="/assets/mark.svg?v=2.3.1" alt="">
+      <span>SproutCrew</span>
+    </a>
+    <nav class="p-footer-nav" aria-label="Footer">
+      <a href="/getting-started">Get started</a>
+      <a href="/help">Help</a>
+      <a href="/changelog">Changelog</a>
+      <a href="/roadmap">Roadmap</a>
+      <a href="/feedback">Feedback</a>
+      <a href="/how-its-built">How it is built</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/roadmap#contact">Contact us</a>
+    </nav>
+    <div class="p-footer-meta">
+      <span>Made by <a href="https://www.nitishprasad.com/">Nitish Prasad</a>.</span>
+      <a href="https://usefulmakers.com/">An App by Useful Makers</a>
+      <span>© 2026 Nitish Prasad</span>
+    </div>
+  </div>
+</footer>
+
+<script src="/assets/portal.js?v=2.3.3" defer></script>
+</body>
+</html>

@@ -163,6 +163,7 @@ mod tests {
         // They pick a connected model for that role, and the wait goes with the next save.
         let mut next = draft();
         next.reviewer = choice("R12", "mistralai/mistral-small-2603");
+        next.writer = choice("R12", "anthropic/claude-fable-5.2");
         next.pending = None;
         save(&d, next, 2).unwrap();
         assert!(load(&d).unwrap().pending.is_none());
@@ -186,9 +187,6 @@ mod tests {
             route: "R2".into(),
         });
         assert!(save(&d, plan_funded, 4).is_err());
-        let mut excluded = draft();
-        excluded.writer = choice("R12", "anthropic/claude-fable-5.2");
-        assert!(save(&d, excluded, 5).is_err());
         // The earlier draft is still there, untouched.
         assert_eq!(load(&d).unwrap().saved_at, 1);
         assert!(!std::fs::read_to_string(d.join(FILE))

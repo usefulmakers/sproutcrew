@@ -216,8 +216,8 @@ const mockReview = (p: MockProject) => {
 /** The preview's stand-in for the approval hash: 64 hex characters that change whenever the plan does. */
 const hashPlan = (p: Plan) => { const text = JSON.stringify(p); let out = ""; for (let k = 0; k < 8; k++) { let h = (2166136261 ^ Math.imul(k + 1, 2654435761)) >>> 0; for (const ch of text) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } out += h.toString(16).padStart(8, "0"); } return out; };
 const MODELS: Record<string, string[]> = {
-  R1: ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"],
-  R2: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+  R1: ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-sol", "gpt-6-luna"],
+  R2: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"],
   R3: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
   R5: ["gpt-6.1-terra", "gpt-6-luna"],
   R8: ["grok-4.7"],
@@ -395,7 +395,7 @@ function mockCrew() {
   const state = (route: string) => (mock.keys.has(route) ? "ready" : "not_connected");
   const PAID: Record<string, [string, string, string]> = { R12: ["OpenRouter key", "OpenRouter", "openrouter.ai"], R3: ["Anthropic key", "Anthropic", "api.anthropic.com"], R5: ["OpenAI key", "OpenAI", "api.openai.com"], R8: ["xAI key", "xAI", "api.x.ai"], R9: ["Gemini key", "Google Gemini", "generativelanguage.googleapis.com"] };
   const MAKER: Record<string, string> = { anthropic: "Anthropic", mistralai: "Mistral AI", openai: "OpenAI", deepseek: "DeepSeek", google: "Google", "meta-llama": "Meta", qwen: "Alibaba", "x-ai": "xAI", "z-ai": "Z.ai", minimax: "MiniMax", R3: "Anthropic", R5: "OpenAI", R8: "xAI", R9: "Google" };
-  const base = (route: string, model: string, name: string, maker: string) => ({ route, model, name, maker, host: PAID[route][2], funding: "api", paid_by: PAID[route][0], provider: PAID[route][1], state: state(route), can_connect: true, open_weight: false, curated: true, suggested: [] as string[], input_per_mtok: null as number | null, output_per_mtok: null as number | null, context_length: null as number | null, why_not: null as string | null });
+  const base = (route: string, model: string, name: string, maker: string) => ({ route, model, name, maker, host: PAID[route][2], funding: "api", paid_by: PAID[route][0], provider: PAID[route][1], state: state(route), can_connect: true, open_weight: false, curated: true, is_new: false, start: 0, suggested: [] as string[], input_per_mtok: null as number | null, output_per_mtok: null as number | null, context_length: null as number | null, why_not: null as string | null });
   const curated = ["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra", "mistralai/mistral-small-2603", "deepseek/deepseek-v4.1-flash", "qwen/qwen3.8-flash", "google/gemma-4-31b-it", "meta-llama/llama-4-maverick", "z-ai/glm-5.3-flash", "minimax/minimax-m3.1-flash"];
   const listed = MOCK_CATALOG.models.filter((m) => !m.id.startsWith("openrouter/"));
   const or = (id: string, isCurated: boolean) => {
@@ -405,14 +405,14 @@ function mockCrew() {
   };
   const options = [
     ...curated.map((id) => or(id, true)),
-    ...listed.filter((m) => !curated.includes(m.id)).map((m) => or(m.id, false)),
+    ...listed.filter((m) => !curated.includes(m.id)).map((m) => ({ ...or(m.id, m.id === "google/gemini-3.8-flash"), is_new: m.id === "google/gemini-3.8-flash" })),
     ...["R3", "R5", "R8", "R9"].flatMap((r) => MODELS[r].map((m) => base(r, m, m, MAKER[r]))),
     ...(mock.ownAi ? [{ ...base("R12", mock.ownAi.model, mock.ownAi.model, ""), route: "R13", host: "localhost:11434", funding: "local", paid_by: "Runs on this Mac, no charge", provider: "your own AI service", state: "ready", can_connect: false }] : []),
     // The browser preview has no Claude Code or Codex to find, so the plan rows say how to add them. Opened with ?plans
     // (or for the films), both programs count as installed and signed in, and their models are listed as in the app.
     ...(PLANS_PREVIEW
-      ? ([["R1", ["gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna"], "OpenAI", "Codex", "chatgpt.com", "ChatGPT plan, through Codex on this Mac"], ["R2", ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"], "Anthropic", "Claude Code", "claude.ai", "Claude plan, through Claude Code on this Mac"]] as const)
-          .flatMap(([r, models, mk, tool, host, paid]) => models.map((m) => ({ ...base("R12", m, m, mk), route: r, host, funding: "plan", paid_by: paid, provider: tool, state: "ready", can_connect: false })))
+      ? ([["R1", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna"], "OpenAI", "Codex", "chatgpt.com", "ChatGPT plan, through Codex on this Mac"], ["R2", ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"], "Anthropic", "Claude Code", "claude.ai", "Claude plan, through Claude Code on this Mac"]] as const)
+          .flatMap(([r, models, mk, tool, host, paid]) => models.map((m) => ({ ...base("R12", m, m, mk), route: r, host, funding: "plan", paid_by: paid, provider: tool, start: m === "gpt-6.1-sol" || m === "claude-sonnet-5-5" ? 1 : m === "gpt-6.1-terra" ? 2 : 0, state: r === "R2" && SIGNED_OUT_PREVIEW ? "signed_out" : "ready", can_connect: false, why_not: r === "R2" && SIGNED_OUT_PREVIEW ? "Claude Code is on this Mac but signed out. Open Terminal, run claude and follow its sign-in, then open this again." : null })))
       : [["R1", "ChatGPT plan", "OpenAI", "Codex"], ["R2", "Claude plan", "Anthropic", "Claude Code"]].map(([r, n, mk, tool]) => ({ ...base("R12", "", n, mk), route: r, host: "", funding: "plan", paid_by: "Subscription", provider: tool, state: "not_connected", can_connect: false, why_not: `${tool} was not found on this Mac. Install it and sign in to it in a terminal, then open this again.` }))),
   ];
   return { options, pairs: [{ writes: ["R12", "anthropic/claude-haiku-5.5"], checks: ["R12", "mistralai/mistral-small-2603"] }, { writes: ["R12", "openai/gpt-6.1-terra"], checks: ["R12", "qwen/qwen3.8-flash"] }, { writes: ["R12", "google/gemma-4-31b-it"], checks: ["R12", "deepseek/deepseek-v4.1-flash"] }] };
@@ -470,6 +470,7 @@ function mockState(engine: string): State {
 /** What the check of what is missing asks in the preview: one answer found in a file, one not. */
 const FILM_PREVIEW = typeof location !== "undefined" && new URLSearchParams(location.search).has("film");
 const PLANS_PREVIEW = FILM_PREVIEW || (typeof location !== "undefined" && new URLSearchParams(location.search).has("plans"));
+const SIGNED_OUT_PREVIEW = typeof location !== "undefined" && new URLSearchParams(location.search).has("signedout");
 const MOCK_QUESTIONS: Question[] = FILM_PREVIEW ? [
   { ask: "What does a weekly box cost?", from: null, suggested: "$18 a week" },
   { ask: "Which day is pickup?", from: null, suggested: "Friday, 7 am to 2 pm" },
@@ -488,7 +489,7 @@ const SAMPLE_FINDINGS = [
 async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
   const p = mock.projects[mock.current];
   switch (cmd) {
-    case "app_info": return { codex_found: false, swept_orphans: 0, built_at: null, version: "2.3.0" } as T;
+    case "app_info": return { codex_found: false, swept_orphans: 0, built_at: null, version: "2.3.1" } as T;
     case "open_link": return undefined as T;
     case "list_projects": return Object.keys(mock.projects).filter((n) => !mock.projects[n].archived).sort() as T;
     case "archive_project":
@@ -626,7 +627,6 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       if (a.route === "R13") { if (!/^[A-Za-z0-9._:/@+-]{1,128}$/.test(String(a.model))) throw `${JSON.stringify(a.model)} is not a usable model name. Type it exactly as your service lists it, such as llama3.3.`; return undefined as T; }
       const m = MODELS[a.route as string];
       if (!m) throw `Route ${JSON.stringify(a.route)} is not available.`;
-      if (/astra|fable/i.test(a.model as string)) throw `${a.model} is excluded and cannot be assigned. Choose another model.`;
       if (a.route !== "R12" && !m.includes(a.model as string)) throw `${a.model} is not a known model on ${a.route}. Available: ${m.join(", ")}.`;
       return undefined as T;
     }
@@ -758,7 +758,7 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       } as T;
     case "tools":
       return [
-        { name: "claude", path: "/Users/you/.local/bin/claude", version: "2.1.316 (Claude Code)", chosen: null },
+        { name: "claude", path: "/Users/you/.local/bin/claude", version: "2.1.316 (Claude Code)", chosen: null, sign_in: SIGNED_OUT_PREVIEW ? "signed_out" : "plan" },
         { name: "codex", path: null, version: null, chosen: null },
       ] as T;
     case "choose_tool":
@@ -766,12 +766,12 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       if (!String(a.path).startsWith("/")) throw "Give the full path, starting with /";
       return [{ name: "claude", path: "/Users/you/.local/bin/claude", version: "2.1.316 (Claude Code)", chosen: null }, { name: "codex", path: a.path, version: "codex-cli 0.166.0", chosen: a.path }] as T;
     case "analytics_status":
-      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.0", arch: "aarch64", outcomes: mockAnalytics.enabled ? { strategy_plan: 1 } : {}, routes: mockAnalytics.enabled ? { openrouter: 2 } : {}, models: mockAnalytics.enabled ? { "anthropic/claude-sonnet-5.5": 1 } : {}, exports: mockAnalytics.enabled ? { word: 1, deck: 1, sheet: 1 } : {} } } as T;
+      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.1", arch: "aarch64", outcomes: mockAnalytics.enabled ? { strategy_plan: 1 } : {}, routes: mockAnalytics.enabled ? { openrouter: 2 } : {}, models: mockAnalytics.enabled ? { "anthropic/claude-sonnet-5.5": 1 } : {}, exports: mockAnalytics.enabled ? { word: 1, deck: 1, sheet: 1 } : {} } } as T;
     case "set_analytics":
       mockAnalytics.enabled = !!a.enabled;
       return (await mockCall("analytics_status", {})) as T;
     case "reset_analytics":
-      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.0", arch: "aarch64", outcomes: {}, routes: {}, models: {}, exports: {} } } as T;
+      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.1", arch: "aarch64", outcomes: {}, routes: {}, models: {}, exports: {} } } as T;
     case "attention_status": {
       const active = FILM || new URLSearchParams(window.location.search).has("board");
       const count = active ? (await mockCall<{ items: unknown[] }>("decision_inbox", {})).items.length : 0;
@@ -785,6 +785,7 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
     case "api_routes":
       return mockRoutes() as T;
     case "crew_options": return mockCrew() as T;
+    case "refresh_models": return false as T;
     case "crew_pair": {
       const maker = (c: unknown) => mockCrew().options.find((o) => o.route === (c as string[])[0] && o.model === (c as string[])[1])?.maker ?? "";
       const [w, r] = [maker(a.writer), maker(a.reviewer)];

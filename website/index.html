@@ -1,3 +1,422 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Sprout Crew — The review board for your AI agents.</title><meta name="description" content="A Mac workspace for reviewed writing, research, and decisions. Approve the execution plan, resolve findings, and keep the decision history. Bring your own API keys."><link rel="canonical" href="https://www.sproutcrew.app/"><meta name="theme-color" content="#F7F3EC"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/assets/site.css"><link rel="stylesheet" href="/assets/launch.css"><meta property="og:type" content="website"><meta property="og:title" content="The review board for your AI agents."><meta property="og:description" content="A Mac workspace for reviewed writing, research, and decisions. Approve the execution plan, resolve findings, and keep the decision history. Bring your own API keys."><meta property="og:image" content="https://www.sproutcrew.app/assets/review-board-social.jpg"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="/assets/redesign.css"><link rel="stylesheet" href="/assets/studies.css"><link rel="stylesheet" href="/assets/studio.css"></head><body class="studio"><a class="skip" href="#main">Skip to content</a><header class="mast"><div class="shell"><a class="identity" href="/"><img src="/assets/mark.svg" alt="">SproutCrew</a><nav aria-label="Primary"><a href="/">Overview</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/help">Help</a></nav><a class="get" href="/download">Download Mac beta</a></div></header><main id="main" class="wrap compact"><div class="tour-run"><div class="tour-stage"><div class="deck" id="how"><div class="track" aria-label="Product tour" tabindex="0"><section id="chapter-0" data-title="Meet SproutCrew" class="chapter"><div class="copy"><span class="micro">SproutCrew for Mac</span><h1>Finished docs, decks,<br><em>and spreadsheets.</em></h1><p>Written by one AI, checked by another. You approve the plan and review the result.</p></div><div class="visual"><figure class="cinema"><figcaption><span class="projector">Screening room</span><span id="runtime">00:33</span></figcaption>
-<div class="screen"><video controls playsinline preload="none" poster="/assets/media/trailer-2.2-poster.jpg" aria-label="SproutCrew 2.2 trailer"><source src="/assets/media/sproutcrew-2.2-trailer.mp4" type="video/mp4"><track kind="captions" label="English" srclang="en" src="/assets/media/trailer-2.2.vtt"></video><button class="start-film" aria-label="Play product trailer" hidden>▶</button></div>
-<div class="film-menu" role="group" aria-label="Choose a film"><button data-src="/assets/media/sproutcrew-2.2-trailer.mp4" data-captions="/assets/media/trailer-2.2.vtt" data-poster="/assets/media/trailer-2.2-poster.jpg" data-time="00:33" aria-pressed="true">Product trailer</button><button data-src="/assets/media/sproutcrew-2.2-15s.mp4" data-captions="/assets/media/trailer-15s.vtt" data-poster="/assets/media/trailer-15s-poster.jpg" data-time="00:15" aria-pressed="false">In 15 seconds</button></div></figure></div></section><section id="chapter-1" data-title="Describe your project" class="chapter"><div class="copy"><span class="micro">Project setup · Beta preview</span><h2>Describe <em>your project.</em></h2><p>Give the crew an outcome and the files it should work from.</p></div><div class="visual"><a href="/assets/media/brief.png" class="focus-shot" aria-label="Open full screenshot: Project brief and source files"><img src="/assets/media/brief-detail.jpg" alt="Project brief and source files"><span>View full screen ↗</span></a></div></section><section id="chapter-2" data-title="Approve the work plan" class="chapter"><div class="copy"><span class="micro">Plan and budget · Beta preview</span><h2>Approve the <em>work plan.</em></h2><p>Review the steps, models and spending limit before the crew starts.</p></div><div class="visual"><a href="/assets/media/plan.png" class="focus-shot" aria-label="Open full screenshot: Steps waiting for approval"><img src="/assets/media/plan-detail.jpg" alt="Steps waiting for approval"><span>View full screen ↗</span></a></div></section><section id="chapter-3" data-title="Check the result" class="chapter"><div class="copy"><span class="micro">Findings · Beta preview</span><h2>Check <em>the result.</em></h2><p>Inspect the evidence, then accept the change or send it back.</p></div><div class="visual"><a href="/assets/media/findings.png" class="focus-shot" aria-label="Open full screenshot: Reviewer evidence and decisions"><img src="/assets/media/findings-detail.jpg" alt="Reviewer evidence and decisions"><span>View full screen ↗</span></a></div></section></div><div class="tour-controls"><span class="step-status">1 / 4 · Meet SproutCrew</span><span class="tour-hint">Scroll to explore ↓</span><div class="arrows"><button aria-label="Previous slide">←</button><button aria-label="Next slide">→</button></div></div></div><section class="update-strip" aria-label="Product updates"><a href="/changelog#v2-3-0"><span class="micro">Changelog · Nov 29</span><strong>2.3.0 <em>is here.</em></strong><span>Send-ready docs, decks &amp; Excel, built-in skills, sample project, and Claude/ChatGPT plans ↗</span></a><a href="/roadmap#now"><span class="micro">Roadmap · Now</span><strong>Inside the <em>next release.</em></strong><span>Automatic updates, tighter connectors, and managed plans ↗</span></a></section></div></div><div class="more-links"><a href="/help">Ask a product question →</a><a href="/product-guide#how">Full product walkthrough →</a></div></main><footer class="wrap launch-footer"><a class="brand" href="/">Sprout Crew</a><p>Made by <a href="https://nitishprasad.com/">Nitish Prasad</a>.</p><nav aria-label="Footer"><a href="/getting-started">Get started</a><a href="/help">Help</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/case-study">Inside the build</a><a href="/how-its-built">How it is built</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/roadmap#contact">Contact us</a></nav><p>© 2026 Nitish Prasad</p></footer><script defer src="/assets/media.js"></script><script defer src="/assets/studio.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Finished docs, decks, and spreadsheets — SproutCrew</title>
+<meta name="description" content="One model writes. Another checks. Ready-to-send Word documents, clean PDFs, PowerPoint decks, and Excel sheets on your Mac — nothing runs until you approve.">
+<link rel="canonical" href="https://www.sproutcrew.app/">
+<meta name="theme-color" content="#111011">
+<link rel="icon" href="/favicon.svg?v=2.3.1" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2.3.1">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Finished docs, decks, and spreadsheets — SproutCrew">
+<meta property="og:description" content="One model writes. Another checks. Ready-to-send Word documents, clean PDFs, PowerPoint decks, and Excel sheets on your Mac — nothing runs until you approve.">
+<meta property="og:image" content="https://www.sproutcrew.app/assets/review-board-social.jpg?v=2.3.2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/assets/portal.css?v=2.3.2">
+
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://www.sproutcrew.app/#organization","name":"SproutCrew","url":"https://www.sproutcrew.app/","logo":"https://www.sproutcrew.app/apple-touch-icon.png","email":"hello@sproutcrew.app","founder":{"@type":"Person","name":"Nitish Prasad","url":"https://www.nitishprasad.com/"},"sameAs":["https://github.com/prasadnitish/sproutcrew","https://github.com/prasadnitish","https://www.nitishprasad.com/"]},{"@type":"SoftwareApplication","@id":"https://www.sproutcrew.app/#software","name":"SproutCrew","operatingSystem":"macOS 15+ (Apple Silicon)","applicationCategory":"BusinessApplication","softwareVersion":"2.3.1","url":"https://www.sproutcrew.app/","downloadUrl":"https://download.sproutcrew.app/releases/2.3.1/SproutCrew_2.3.1_aarch64.dmg","description":"Free local-first Mac app that turns a brief and source files into finished Word, PDF, PowerPoint, and live-formula Excel deliverables with two-model review and human approval.","author":{"@id":"https://www.sproutcrew.app/#organization"},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}</script>
+</head>
+<body class="portal-body">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="p-nav">
+  <div class="p-nav-inner">
+    <a class="p-brand" href="/">
+      <img src="/assets/mark.svg?v=2.3.1" alt="">
+      <span>SproutCrew</span>
+    </a>
+    <nav class="p-links" aria-label="Primary">
+      <a href="/" aria-current="page">Overview</a>
+      <a href="/changelog">Changelog</a>
+      <a href="/roadmap">Roadmap</a>
+      <a href="/help">Help</a>
+    </nav>
+    <a class="p-cta-sm" href="/download">Download for Mac ↗</a>
+  </div>
+</header>
+
+<main id="main">
+  <!-- HERO: 3D Approval Portal + Scroll-Unfolding Mac Stage -->
+  <section class="p-hero">
+    <div class="p-wrap p-center">
+      <!-- 3D Multi-Layer Approval Portal Sculpture -->
+      <div class="portal-emblem-wrap" data-reveal="scale" aria-hidden="true">
+        <div class="portal-emblem-3d">
+          <div class="portal-layer glow"></div>
+          <div class="portal-layer plate"></div>
+          <div class="portal-layer frame">
+            <svg viewBox="0 0 120 120" fill="none">
+              <path d="M58 20 H34 C25 20, 20 25, 20 34 V86 C20 95, 25 100, 34 100 H86 C95 100, 100 95, 100 86 V62 L90 70 V84 C90 88, 88 90, 84 90 H36 C32 90, 30 88, 30 84 V36 C30 32, 32 30, 36 30 H50 L58 20 Z" fill="#FDFCFB"/>
+            </svg>
+          </div>
+          <div class="portal-layer leaf-sm">
+            <svg viewBox="0 0 120 120" fill="none">
+              <path d="M56 79 C41 71, 38 54, 47 38 C60 46, 62 64, 56 79 Z" fill="#F8A6BE"/>
+            </svg>
+          </div>
+          <div class="portal-layer leaf-lg">
+            <svg viewBox="0 0 120 120" fill="none">
+              <path d="M62 80 C62 54, 76 28, 102 17 C101 44, 87 69, 62 80 Z" fill="#E84574"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div data-reveal="up" style="--delay:60ms">
+        <span class="p-pill"><span class="p-dot"></span>SproutCrew for Mac · Free beta</span>
+      </div>
+
+      <h1 class="p-h1" style="margin-top:22px;--delay:120ms" data-reveal="up">
+        Finished docs, decks,<br><em>and spreadsheets.</em>
+      </h1>
+
+      <p class="p-lede" data-reveal="up" style="--delay:180ms">
+        One model writes. Another checks. Nothing runs until you approve.
+      </p>
+
+      <div class="p-actions" data-reveal="up" style="--delay:240ms">
+        <a class="p-btn" href="/download">Download for Mac — Free ↗</a>
+        <a class="p-btn-ghost" href="#film">▶ Watch 30s film</a>
+      </div>
+
+      <!-- Interactive 3D Scroll-Unfolding Mac Stage -->
+      <div class="stage-scene" data-stage-root>
+        <div class="stage-controls" data-reveal="up" style="--delay:280ms">
+          <div class="stage-tabs" role="group" aria-label="Switch app screen">
+            <button type="button" class="stage-tab" data-view="plan" aria-pressed="true">01 · Approve plan</button>
+            <button type="button" class="stage-tab" data-view="brief" aria-pressed="false">02 · Drop brief</button>
+            <button type="button" class="stage-tab" data-view="findings" aria-pressed="false">03 · Second check</button>
+          </div>
+          <button type="button" class="stage-theme-btn">Theme: Dark</button>
+        </div>
+
+        <div class="stage-3d" data-scroll-3d>
+          <div class="mac-frame">
+            <div class="mac-bar">
+              <div class="mac-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span data-stage-title>SproutCrew — Board · Approve plan</span>
+              <span style="opacity:.6">macOS</span>
+            </div>
+            <div class="mac-screen">
+              <img src="/assets/media/plan-dark.webp?v=2.3.2" data-view="plan" data-theme="dark" class="active" width="2880" height="1800" alt="SproutCrew Board waiting for plan approval in Dark mode">
+              <img src="/assets/media/plan.webp?v=2.3.2" data-view="plan" data-theme="light" loading="lazy" width="2880" height="1800" alt="SproutCrew Board waiting for plan approval in Light mode">
+              <img src="/assets/media/brief-dark.webp?v=2.3.2" data-view="brief" data-theme="dark" loading="lazy" width="2880" height="1800" alt="SproutCrew New project brief in Dark mode">
+              <img src="/assets/media/brief.webp?v=2.3.2" data-view="brief" data-theme="light" loading="lazy" width="2880" height="1800" alt="SproutCrew New project brief in Light mode">
+              <img src="/assets/media/findings-dark.webp?v=2.3.2" data-view="findings" data-theme="dark" loading="lazy" width="2880" height="1800" alt="SproutCrew second check and finished files in Dark mode">
+              <img src="/assets/media/findings.webp?v=2.3.2" data-view="findings" data-theme="light" loading="lazy" width="2880" height="1800" alt="SproutCrew second check and finished files in Light mode">
+            </div>
+          </div>
+
+          <div class="stage-float-bar">
+            <span class="stage-float-copy">Nothing runs until you click approve · <strong>$5 cap</strong></span>
+            <button type="button" class="stage-approve-btn">Approve and start</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3-BEAT SCROLL-REVEAL FLOW -->
+  <section class="p-section" id="how">
+    <div class="p-wrap">
+      <div data-reveal="up">
+        <p class="p-eyebrow">How it works</p>
+        <h2 class="p-h2">Three steps. <em>Zero guesswork.</em></h2>
+      </div>
+
+      <div class="beats">
+        <!-- Beat 01 -->
+        <article class="beat">
+          <div class="beat-copy" data-reveal="up">
+            <span class="beat-num">01 / BRIEF</span>
+            <h3 class="p-h2">Drop your files.</h3>
+            <p class="p-sub">Describe the outcome. Add documents, spreadsheets, folders, or links.</p>
+            <details class="p-inline">
+              <summary>Details</summary>
+              <div class="p-inline-body">
+                <p>SproutCrew computes real spreadsheet totals and averages locally on your Mac before any model runs, so the numbers stay accurate. You can also bring your own Word or PowerPoint template so finished work matches your style.</p>
+              </div>
+            </details>
+          </div>
+          <div class="beat-shot-wrap" data-reveal="tilt">
+            <a href="/assets/media/brief-dark.webp?v=2.3.2" class="beat-shot" data-tilt="4" data-lightbox="01 · Drop your brief and sources">
+              <img loading="lazy" src="/assets/media/brief-dark.webp?v=2.3.2" width="2880" height="1800" alt="Project brief and source files in SproutCrew">
+              <span class="beat-zoom">Zoom ↗</span>
+            </a>
+          </div>
+        </article>
+
+        <!-- Beat 02 -->
+        <article class="beat reverse">
+          <div class="beat-copy" data-reveal="up">
+            <span class="beat-num">02 / APPROVE</span>
+            <h3 class="p-h2">Approve <em>the plan.</em></h3>
+            <p class="p-sub">See every step, both models, and a $5 spending cap before anything runs.</p>
+            <details class="p-inline">
+              <summary>Details</summary>
+              <div class="p-inline-body">
+                <p>Edit, reorder, or remove any step right on the plan. Pick your writer and checker from OpenRouter, direct API keys, or your own signed-in Claude or ChatGPT plan. If anything changes, SproutCrew asks for approval again.</p>
+              </div>
+            </details>
+          </div>
+          <div class="beat-shot-wrap" data-reveal="tilt">
+            <a href="/assets/media/plan-dark.webp?v=2.3.2" class="beat-shot" data-tilt="4" data-lightbox="02 · Review and approve the work plan">
+              <img loading="lazy" src="/assets/media/plan-dark.webp?v=2.3.2" width="2880" height="1800" alt="Work plan waiting for approval in SproutCrew">
+              <span class="beat-zoom">Zoom ↗</span>
+            </a>
+          </div>
+        </article>
+
+        <!-- Beat 03 -->
+        <article class="beat">
+          <div class="beat-copy" data-reveal="up">
+            <span class="beat-num">03 / SHIP</span>
+            <h3 class="p-h2">Check <em>and export.</em></h3>
+            <p class="p-sub">A second model catches gaps before you save ready-to-send files.</p>
+            <details class="p-inline">
+              <summary>Details</summary>
+              <div class="p-inline-body">
+                <p>Every draft gets an independent second check from a different company's model. Review its verdict, answer any missing details only you know, and save clean Word, PDF, PowerPoint, and Excel files straight to your Mac.</p>
+              </div>
+            </details>
+          </div>
+          <div class="beat-shot-wrap" data-reveal="tilt">
+            <a href="/assets/media/findings-dark.webp?v=2.3.2" class="beat-shot" data-tilt="4" data-lightbox="03 · Inspect the second check and finished files">
+              <img loading="lazy" src="/assets/media/findings-dark.webp?v=2.3.2" width="2880" height="1800" alt="Second check findings and exports in SproutCrew">
+              <span class="beat-zoom">Zoom ↗</span>
+            </a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3D DELIVERABLE FAN -->
+  <section class="p-section" id="deliverables">
+    <div class="p-wrap">
+      <div class="p-center" data-reveal="up">
+        <p class="p-eyebrow">What you get</p>
+        <h2 class="p-h2">Ready-to-send files. <em>Not chat bubbles.</em></h2>
+      </div>
+
+      <div class="fan-stage" data-reveal="scale">
+        <div class="fan-grid">
+          <article class="fan-card">
+            <div class="fan-sheet" aria-hidden="true">
+              <span class="sheet-tag">Word document</span>
+              <div class="sheet-bars">
+                <div class="sheet-bar accent"></div>
+                <div class="sheet-bar w80"></div>
+                <div class="sheet-bar"></div>
+                <div class="sheet-bar w65"></div>
+              </div>
+            </div>
+            <div>
+              <h3>Word</h3>
+              <p>Styled memos, briefs, and proposals.</p>
+            </div>
+          </article>
+
+          <article class="fan-card">
+            <div class="fan-sheet" aria-hidden="true">
+              <span class="sheet-tag">Clean PDF</span>
+              <div class="sheet-bars">
+                <div class="sheet-bar accent" style="width:45%"></div>
+                <div class="sheet-bar"></div>
+                <div class="sheet-bar w80"></div>
+                <div class="sheet-bar w65"></div>
+              </div>
+            </div>
+            <div>
+              <h3>PDF</h3>
+              <p>Print-ready reports with clean layout.</p>
+            </div>
+          </article>
+
+          <article class="fan-card">
+            <div class="fan-sheet dark" aria-hidden="true">
+              <span class="sheet-tag">PowerPoint deck</span>
+              <div class="sheet-chart">
+                <span style="height:42%"></span>
+                <span style="height:64%"></span>
+                <span class="hi" style="height:92%"></span>
+                <span style="height:76%"></span>
+              </div>
+            </div>
+            <div>
+              <h3>PowerPoint</h3>
+              <p>Editable slides with real charts.</p>
+            </div>
+          </article>
+
+          <article class="fan-card">
+            <div class="fan-sheet" aria-hidden="true">
+              <span class="sheet-tag">Excel workbook</span>
+              <div class="sheet-cells">
+                <span></span><span></span><span></span>
+                <span></span><span></span><span></span>
+                <span class="sum"></span><span class="sum"></span><span class="sum"></span>
+              </div>
+            </div>
+            <div>
+              <h3>Excel</h3>
+              <p>Formatted tables with working formulas.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div class="p-wrap-narrow" style="margin-top:26px" data-reveal="up">
+        <details class="p-drawer">
+          <summary>See what's included in every export</summary>
+          <div class="p-drawer-body">
+            <ul>
+              <li><strong>Word documents:</strong> clean headings, tables, callouts, page numbers, and embedded charts.</li>
+              <li><strong>Clean PDFs:</strong> typeset locally on your Mac with crisp typography and charts.</li>
+              <li><strong>PowerPoint decks:</strong> structured slides with editable bullets, tables, and native charts — opens cleanly in PowerPoint or Keynote.</li>
+              <li><strong>Excel sheets:</strong> typed currency, percentages, auto-sized columns, and working total formulas.</li>
+              <li><strong>Built-in sample project:</strong> open the app and inspect every export right away — no API key needed.</li>
+            </ul>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREENING ROOM -->
+  <section class="p-section" id="film">
+    <div class="p-wrap">
+      <div class="p-center" data-reveal="up">
+        <p class="p-eyebrow">Screening room</p>
+        <h2 class="p-h2">See it in <em>30 seconds.</em></h2>
+      </div>
+
+      <figure class="p-cinema" data-reveal="tilt">
+        <figcaption class="p-cinema-head">
+          <span>SproutCrew on Mac</span>
+          <span id="runtime">00:34</span>
+        </figcaption>
+        <div class="p-cinema-screen">
+          <video controls playsinline preload="none" poster="/assets/media/trailer-2.3-poster.jpg?v=2.3.4" aria-label="SproutCrew product trailer">
+            <source src="/assets/media/sproutcrew-2.3-trailer.mp4?v=2.3.4" type="video/mp4">
+            <track kind="captions" label="English" srclang="en" src="/assets/media/trailer-2.3.vtt?v=2.3.4">
+          </video>
+          <button type="button" class="start-film" aria-label="Play product trailer" hidden>▶</button>
+        </div>
+        <div class="film-menu" role="group" aria-label="Choose a film">
+          <button type="button" data-src="/assets/media/sproutcrew-2.3-trailer.mp4?v=2.3.4" data-captions="/assets/media/trailer-2.3.vtt?v=2.3.4" data-poster="/assets/media/trailer-2.3-poster.jpg?v=2.3.4" data-time="00:34" aria-pressed="true">Product trailer · 34s</button>
+          <button type="button" data-src="/assets/media/sproutcrew-2.3-15s.mp4?v=2.3.4" data-captions="/assets/media/trailer-2.3-15s.vtt?v=2.3.4" data-poster="/assets/media/trailer-2.3-15s-poster.jpg?v=2.3.4" data-time="00:17" aria-pressed="false">Quick cut · 17s</button>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <!-- THREE PILLARS + DETAILS ON DEMAND -->
+  <section class="p-section">
+    <div class="p-wrap">
+      <div class="p-center" data-reveal="up">
+        <p class="p-eyebrow">Built for trust</p>
+        <h2 class="p-h2">Your Mac. <em>Your limits.</em></h2>
+      </div>
+
+      <div class="p-pillars">
+        <article class="tilt-card" data-tilt="5" data-reveal="up" style="--delay:40ms">
+          <span class="p-pillar-val"><em>$5</em> cap</span>
+          <span class="p-pillar-label">Default project limit. Raise or lower it anytime.</span>
+        </article>
+        <article class="tilt-card" data-tilt="5" data-reveal="up" style="--delay:120ms">
+          <span class="p-pillar-val">2 <em>models</em></span>
+          <span class="p-pillar-label">Different makers write and review every draft.</span>
+        </article>
+        <article class="tilt-card" data-tilt="5" data-reveal="up" style="--delay:200ms">
+          <span class="p-pillar-val"><em>Private</em></span>
+          <span class="p-pillar-label">No SproutCrew account. Files stay on your Mac.</span>
+        </article>
+      </div>
+
+      <div class="p-wrap-narrow" style="margin-top:26px" data-reveal="up">
+        <details class="p-drawer">
+          <summary>How connections, privacy, and limits work</summary>
+          <div class="p-drawer-body">
+            <ul>
+              <li><strong>Bring your own AI:</strong> connect OpenRouter, direct API keys (Anthropic, OpenAI, Gemini, xAI, DeepSeek, Kimi), a local endpoint, or your own signed-in Claude or ChatGPT plan.</li>
+              <li><strong>Try first, connect later:</strong> includes a bundled sample project so you can explore the Board and exports before connecting anything.</li>
+              <li><strong>No silent background actions:</strong> SproutCrew never clicks around your Mac, runs shell commands, or sends work outside your Mac without your approval.</li>
+              <li><strong>Dive deeper:</strong> <a href="/getting-started">Setup guide</a> · <a href="/product-guide">Full walkthrough</a> · <a href="/how-its-built">How it is built</a> · <a href="/help">Help &amp; FAQ</a>.</li>
+            </ul>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- UPDATES & FINAL CTA -->
+  <section class="p-section">
+    <div class="p-wrap">
+      <div class="p-grid-2" data-reveal="up">
+        <a href="/changelog" class="tilt-card p-update-card" data-tilt="4">
+          <span class="p-eyebrow" style="margin:0">Changelog</span>
+          <strong>What just <em>shipped.</em></strong>
+          <span class="desc">Read the full release notes and every change ↗</span>
+        </a>
+        <a href="/roadmap" class="tilt-card p-update-card" data-tilt="4">
+          <span class="p-eyebrow" style="margin:0">Roadmap</span>
+          <strong>What comes <em>next.</em></strong>
+          <span class="desc">Automatic updates, tighter connectors, and managed plans ↗</span>
+        </a>
+      </div>
+
+      <div class="p-center" style="margin-top:clamp(56px,8vw,96px)" data-reveal="up">
+        <h2 class="p-h1" style="font-size:clamp(38px,5.8vw,68px)">Bring the brief.<br><em>Keep the final call.</em></h2>
+        <p class="p-sub" style="margin-inline:auto">Free Mac beta · Apple Silicon · No account needed.</p>
+        <div class="p-actions">
+          <a class="p-btn" href="/download">Download for Mac — Free ↗</a>
+          <a class="p-btn-ghost" href="/getting-started">Setup guide →</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog class="p-lightbox" aria-labelledby="lightbox-title">
+  <div class="p-lightbox-bar">
+    <strong id="lightbox-title">Preview</strong>
+    <form method="dialog"><button type="submit">Close ×</button></form>
+  </div>
+  <div class="p-lightbox-img"><img alt=""></div>
+</dialog>
+
+<footer class="p-footer">
+  <div class="p-footer-inner">
+    <a class="p-brand" href="/">
+      <img src="/assets/mark.svg?v=2.3.1" alt="">
+      <span>SproutCrew</span>
+    </a>
+    <nav class="p-footer-nav" aria-label="Footer">
+      <a href="/getting-started">Get started</a>
+      <a href="/product-guide">Walkthrough</a>
+      <a href="/help">Help</a>
+      <a href="/changelog">Changelog</a>
+      <a href="/roadmap">Roadmap</a>
+      <a href="/feedback">Feedback</a>
+      <a href="/case-study">Inside the build</a>
+      <a href="/how-its-built">How it is built</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/roadmap#contact">Contact us</a>
+    </nav>
+    <div class="p-footer-meta">
+      <span>Made by <a href="https://www.nitishprasad.com/">Nitish Prasad</a>.</span>
+      <a href="https://usefulmakers.com/">An App by Useful Makers</a>
+      <span>© 2026 Nitish Prasad</span>
+    </div>
+  </div>
+</footer>
+
+<script defer src="/assets/media.js?v=2.3.2"></script>
+<script defer src="/assets/portal.js?v=2.3.3"></script>
+</body>
+</html>

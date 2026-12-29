@@ -244,6 +244,8 @@ mod tests {
             free: false,
             sees_images: false,
             max_output: None,
+            created: None,
+            text_only: true,
         };
         Saved {
             fetched_at: 0,

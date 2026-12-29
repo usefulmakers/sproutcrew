@@ -543,7 +543,8 @@ fn routes_line(plan: &Plan) -> String {
                         format!("{} through an API key", p.name())
                     }),
             };
-            let models = crate::route::models_for(r);
+            // Astra and Fable are left for the person to choose, as in the lead's own plan.
+            let models = crate::route::planner_models(r);
             if models.is_empty() {
                 format!("{r} runs {who} (any vendor/model ID it offers)")
             } else {
@@ -1490,7 +1491,7 @@ mod tests {
                 &[
                     ("role", "reviewer"),
                     ("route", "R2"),
-                    ("model", "claude-fable-5-1"),
+                    ("model", "claude-unknown-9"),
                 ],
             )],
             vec![with(

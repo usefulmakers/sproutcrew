@@ -84,3 +84,37 @@ test('the help search data parses, and every entry in it is an answer on the hel
     assert.ok(page.includes(`id="${entry.id}"`), `help.html has no answer with id ${entry.id}`);
   }
 });
+
+test('every indexable page has 30-60 char titles, 110-160 char descriptions, JSON-LD, HSTS, lastmod, and llms.txt', () => {
+  assert.match(read('_headers'), /Strict-Transport-Security:\s*max-age=31536000/);
+  assert.ok(existsSync(new URL('llms.txt', root)), 'llms.txt exists');
+  const sitemap = read('sitemap.xml');
+  const lastmods = [...sitemap.matchAll(/<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/g)];
+  assert.equal(lastmods.length, 13, 'every sitemap URL has a lastmod date');
+
+  const titles = new Set();
+  for (const page of pages.filter(name => name !== '404.html')) {
+    const html = read(page);
+    const title = html.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.replaceAll('&amp;', '&').trim() ?? '';
+    const desc = html.match(/<meta name="description" content="([^"]*)"/)?.[1]?.replaceAll('&amp;', '&').replaceAll('&quot;', '"') ?? '';
+    assert.ok(title.length >= 30 && title.length <= 60, `${page} title length ${title.length}: ${title}`);
+    assert.ok(!titles.has(title), `duplicate title on ${page}`);
+    titles.add(title);
+    assert.ok(desc.length >= 110 && desc.length <= 160, `${page} description length ${desc.length}`);
+
+    const ldRaw = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(ldRaw, `${page} has JSON-LD`);
+    const ld = JSON.parse(ldRaw);
+    const org = ld['@graph']?.find(item => item['@type'] === 'Organization');
+    assert.ok(org && Array.isArray(org.sameAs) && org.sameAs.length >= 3, `${page} JSON-LD Organization has >=3 sameAs URLs`);
+  }
+});
+
+test('portal.js and launch.js preserve session-only source attribution without cookies', () => {
+  const portal = read('assets/portal.js');
+  const launch = read('assets/launch.js');
+  assert.doesNotMatch(portal, /document\.cookie|localStorage/);
+  assert.match(portal, /sessionStorage/);
+  assert.match(portal, /__scAttachReleaseSource/);
+  assert.match(launch, /__scAttachReleaseSource/);
+});

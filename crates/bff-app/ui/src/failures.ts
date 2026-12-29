@@ -17,12 +17,12 @@ export function capStop(why: string): boolean {
   return /the API (token|spending) cap of/i.test(why);
 }
 
-/** A failure note as a sentence: without its "stopped:" or "paused:" label, with a capital and one full stop. The
+/** A failure note as a sentence: without its "stopped:", "paused:" or "signed out:" label, with a capital and one full stop. The
  *  advice a held stop repeats is left to the box around it. */
 export function plainWhy(why: string): string {
   const refused = refusedKey(why);
   if (refused) return `${refused} refused the saved API key.`;
-  let w = why.replace(/^(stopped|paused):\s*/, "").replace(/\s*Check your usage with the provider, then quit and reopen SproutCrew to go on\.?$/, "").replace(/^AI work is on hold\.\s*/, "").trim().replace(/[.\s]+$/, "");
+  let w = why.replace(/^(stopped|paused|signed out):\s*/, "").replace(/\s*Check your usage with the provider, then quit and reopen SproutCrew to go on\.?$/, "").replace(/^AI work is on hold\.\s*/, "").trim().replace(/[.\s]+$/, "");
   w = w.charAt(0).toUpperCase() + w.slice(1);
   return w ? `${w}.` : "";
 }

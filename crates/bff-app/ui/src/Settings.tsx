@@ -175,14 +175,14 @@ function Routes() {
 }
 
 
-type Tool = { name: string; path: string | null; version: string | null; chosen: string | null };
+type Tool = { name: string; path: string | null; version: string | null; chosen: string | null; sign_in?: "plan" | "signed_out" | "not_a_plan" | "unknown" | null };
 const PLAN_TOOLS = [
   { name: "claude", program: "Claude Code", plan: "Claude", signIn: "run claude and follow its sign-in", site: "claude.com/product/claude-code" },
   { name: "codex", program: "Codex", plan: "ChatGPT", signIn: "run codex login", site: "developers.openai.com/codex" },
 ];
 
-/** Claude and ChatGPT plans run through the person's own Claude Code and Codex. SproutCrew only looks for the
- *  programs; it never signs in, and never reads or stores the sign-in (CLAUDE.md, November 26, 2026). */
+/** Claude and ChatGPT plans run through the person's own Claude Code and Codex. SproutCrew looks for the
+ *  programs and asks each whether it is signed in; it never signs in, and never reads or stores the sign-in (CLAUDE.md, November 26, 2026). */
 function Plans() {
   const [tools, setTools] = useState<Tool[] | null>(null);
   const [looking, setLooking] = useState(false);
@@ -193,19 +193,20 @@ function Plans() {
     return api.call<Tool[]>(cmd, args).then((t) => { setTools(t); window.dispatchEvent(new Event(KEYS_CHANGED)); }).catch((e) => setErr(text(e))).finally(() => setLooking(false));
   };
   useEffect(() => { void look("tools"); }, []);
-  const found = (n: string) => !!tools?.find((t) => t.name === n)?.path;
-  const value = tools ? PLAN_TOOLS.map((p) => `${p.program} ${found(p.name) ? "found" : "not found"}`).join(", ") : "looking";
+  const out = (t?: Tool) => !!t?.path && t.sign_in === "signed_out";
+  const word = (t?: Tool) => (!t?.path ? "Not found" : out(t) ? "Signed out" : t.sign_in === "not_a_plan" ? "Not on a plan" : "Found");
+  const value = tools ? PLAN_TOOLS.map((p) => `${p.program} ${word(tools.find((t) => t.name === p.name)).toLowerCase()}`).join(", ") : "looking";
   return (
     <Section title="Claude and ChatGPT plans" value={value} tone="info">
-      <p className="muted">A step can run on your Claude plan through Claude Code, or on your ChatGPT plan through Codex. Install the program and sign in to it yourself in Terminal. SproutCrew finds it, starts it for each step you approve, and never sees, stores or changes your sign-in. A step does not start when a plan window shows 75 percent or more used. Checking that your provider allows this is up to you, under the SproutCrew terms.</p>
+      <p className="muted">A step can run on your Claude plan through Claude Code, or on your ChatGPT plan through Codex. Install the program and sign in to it yourself in Terminal. SproutCrew finds it, asks it whether it is signed in and which models it offers, and starts it for each step you approve. It never sees, stores or changes your sign-in. A step does not start when a plan window shows 75 percent or more used. Checking that your provider allows this is up to you, under the SproutCrew terms.</p>
       <ul className="checks tools">
         {PLAN_TOOLS.map((p) => {
           const t = tools?.find((x) => x.name === p.name);
           return (
             <li key={p.name}>
-              <Chip tone={t?.path ? "ok" : "quiet"}>{t?.path ? "Found" : "Not found"}</Chip>
+              <Chip tone={!t?.path ? "quiet" : word(t) === "Found" ? "ok" : "bad"}>{word(t)}</Chip>
               <span>{p.plan} plan · {p.program}</span>
-              <span className="muted">{t?.path ? `${t.version ?? "Version not known"} at ${t.path}` : `Install ${p.program} from ${p.site}, then ${p.signIn} in Terminal and choose Look again.`}</span>
+              <span className="muted">{out(t) ? `Open Terminal, ${p.signIn}, then choose Look again. Steps on other services are not affected.` : t?.path ? `${t.version ?? "Version not known"} at ${t.path}` : `Install ${p.program} from ${p.site}, then ${p.signIn} in Terminal and choose Look again.`}</span>
               <details className="tool-more">
                 <summary>Use a program in another place</summary>
                 <div className="install-line">

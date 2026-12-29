@@ -7,7 +7,7 @@ export function SplashIdentity({ reducedMotion = false, leafTone = "apricot" }: 
   return <div className={`splash-identity${reducedMotion ? " motion-reduced" : ""}`}>
     <div className="splash-symbol"><span className="splash-seed" aria-hidden="true" /><BrandMark leafTone={leafTone} /></div>
     <h1 className="splash-wordmark">SproutCrew</h1>
-    <p className="splash-tagline">Your AI team for everyday work.</p>
+    <p className="splash-tagline">One model writes. Another checks.</p>
     <p className="splash-credit">Built by Nitish Prasad.</p>
   </div>;
 }

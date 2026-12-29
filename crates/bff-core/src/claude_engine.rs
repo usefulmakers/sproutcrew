@@ -26,6 +26,8 @@ const CLAUDE_EXTRA: &[(&str, &str)] = &[
     ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
     ("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS", "1"),
 ];
+/// How long one question about the tool itself may take.
+const LOOK_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITER_TOOLS: &[&str] = &["Read", "Write", "Edit", "Glob", "Grep"];
 const READER_TOOLS: &[&str] = &["Read", "Glob", "Grep"];
 /// A web step can write its result and read the web. It has no tool that reads local files.
@@ -155,11 +157,110 @@ impl ClaudeEngine {
             .output()
             .map_err(|e| format!("cannot start claude: {e}"))?;
         let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let method = v["authMethod"].as_str().unwrap_or("");
+        if method == "none" {
+            return Err(crate::stop::signed_out_note(
+                "Claude Code",
+                "run claude and follow its sign-in",
+            ));
+        }
         let mut stopper = Stopper::new();
-        stopper.check_claude_auth(v["authMethod"].as_str().unwrap_or(""));
+        stopper.check_claude_auth(method);
         match stopper.reason() {
             Some(r) => Err(format!("billing route stop: {r:?}")),
             None => Ok(()),
+        }
+    }
+
+    /// Runs `claude` with `args`, gives it `input`, and returns the JSON `pick` finds in what it prints. The tool is
+    /// ended as soon as that is found, or after `LOOK_TIMEOUT`.
+    fn ask(
+        &self,
+        args: &[&str],
+        input: &str,
+        (env, cwd): (&[(String, String)], &Path),
+        pick: &dyn Fn(&str) -> Option<Value>,
+    ) -> Option<Value> {
+        use std::io::Write;
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let mut child = crate::process::spawn(&self.claude, &args, env, cwd).ok()?;
+        self.record(&child.id);
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes());
+        }
+        let deadline = std::time::Instant::now() + LOOK_TIMEOUT;
+        let (mut printed, mut found) = (String::new(), None);
+        while found.is_none() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match child.lines.recv_timeout(left) {
+                Ok(crate::process::Line::Out(l)) => {
+                    printed.push_str(&l);
+                    printed.push('\n');
+                    found = pick(&l).or_else(|| pick(&printed));
+                }
+                Ok(crate::process::Line::Err(_)) => {}
+                Err(_) => break,
+            }
+        }
+        let brief = Duration::from_millis(300);
+        child.cancel(
+            |_| {},
+            crate::process::Graces {
+                after_interrupt: brief,
+                after_term: brief,
+            },
+        );
+        found
+    }
+
+    /// What Claude Code says about itself: whose account it runs on, and the models it offers. No prompt is sent, so
+    /// no model runs and nothing is used. Its sign-in is not read: the tool is asked, and only the kind is kept.
+    pub fn look(&self) -> crate::model_lists::Look {
+        use crate::model_lists::{Look, SignIn};
+        let base = self.scratch.join("look");
+        let (tmp, probe) = (base.join("tmp"), base.join("probe"));
+        let ready = [&tmp, &probe]
+            .iter()
+            .all(|d| std::fs::create_dir_all(d).is_ok());
+        let nothing = Look {
+            sign_in: SignIn::Unknown,
+            models: vec![],
+        };
+        let Some(env) = ready.then(|| self.env_for(&tmp).ok()).flatten() else {
+            return nothing;
+        };
+        let at = (&env[..], probe.as_path());
+        let method = self.ask(&["auth", "status"], "", at, &|text| {
+            let v: Value = serde_json::from_str(text).ok()?;
+            v.get("authMethod").cloned()
+        });
+        let models = self.ask(
+            &[
+                "-p",
+                "--restricted",
+                "--tools",
+                "",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+            ],
+            "{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\"}}\n",
+            at,
+            &|text| {
+                let v: Value = serde_json::from_str(text).ok()?;
+                (v["type"] == "control_response").then(|| v["response"]["response"]["models"].clone())
+            },
+        );
+        Look {
+            sign_in: match method.as_ref().and_then(Value::as_str) {
+                Some("claude.ai") => SignIn::Plan,
+                Some("none") => SignIn::SignedOut,
+                None | Some("") => SignIn::Unknown,
+                Some(_) => SignIn::NotAPlan,
+            },
+            models: crate::model_lists::claude_code(&models.unwrap_or(Value::Null)),
         }
     }
 
@@ -519,6 +620,11 @@ if [ "$1" = "auth" ]; then
 fi
 echo "-p" >> "$D/calls.log"
 prompt=$(cat)
+case "$prompt" in *'"subtype":"initialize"'*)
+  printf '%s\n' '{{"type":"control_response","response":{{"subtype":"success","request_id":"models","response":{{"models":[{{"value":"opus","resolvedModel":"claude-opus-5-5","supportedEffortLevels":["low","high"]}}]}}}}}}'
+  sleep 30
+  exit 0;;
+esac
 if [ "$prompt" = "/usage" ]; then
   printf '%s\n' '{{"type":"system","subtype":"init","session_id":"u","model":"m","tools":[],"mcp_servers":[],"apiKeySource":"none"}}'
   printf '%s\n' '{{"type":"assistant","message":{{"id":"mu","model":"m","content":[{{"type":"text","text":"Current session: {pct}% used\nCurrent week (all models): 20% used · resets Nov 3 at 5:59am (America/Los_Angeles)"}}],"usage":{{"input_tokens":0,"output_tokens":0}}}}}}'
@@ -629,6 +735,54 @@ esac
         engine(&f).run_worker(&req("R2", &dir, "Write."));
         let rec = std::fs::read_to_string(f.root.join("state/children.jsonl")).unwrap();
         assert!(rec.lines().any(|l| l.contains("claude")), "{rec}");
+    }
+
+    #[test]
+    fn a_signed_out_tool_says_so_sends_nothing_and_is_no_safety_stop() {
+        use crate::fallback::Failure;
+        let f = fake("out", "none", 3, None, true);
+        let dir = task_dir(&f, "w");
+        let r = engine(&f).run_worker(&req("R2", &dir, "Write."));
+        assert!(!r.completed);
+        assert!(r.note.starts_with("signed out: Claude Code"), "{}", r.note);
+        assert_eq!(Failure::from_note(&r.note), Some(Failure::SignedOut));
+        assert_eq!(calls(&f), ["auth status"], "no prompt was sent");
+        // An API key in the tool could be charged, so that is still a safety stop.
+        let f = fake("key", "api_key", 3, None, true);
+        let dir = task_dir(&f, "w");
+        let r = engine(&f).run_worker(&req("R2", &dir, "Write."));
+        assert_eq!(
+            Failure::from_note(&r.note),
+            Some(Failure::BillingRouteMismatch),
+            "{}",
+            r.note
+        );
+    }
+
+    #[test]
+    fn a_look_gives_the_sign_in_and_the_models_without_sending_a_prompt() {
+        use crate::model_lists::SignIn;
+        for (auth, want) in [
+            ("claude.ai", SignIn::Plan),
+            ("none", SignIn::SignedOut),
+            ("api_key", SignIn::NotAPlan),
+            ("", SignIn::Unknown),
+        ] {
+            let f = fake(&format!("look-{auth}"), auth, 3, None, true);
+            let began = std::time::Instant::now();
+            let l = engine(&f).look();
+            assert_eq!(l.sign_in, want, "{auth:?}");
+            assert_eq!(l.models.len(), 1);
+            assert_eq!(l.models[0].name, "claude-opus-5-5");
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "it does not wait for the tool to end"
+            );
+        }
+        let mut gone = engine(&fake("look-gone", "claude.ai", 3, None, true));
+        gone.claude = PathBuf::from("/nonexistent/claude");
+        let l = gone.look();
+        assert_eq!((l.sign_in, l.models.len()), (SignIn::Unknown, 0));
     }
 
     #[test]
