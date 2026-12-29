@@ -81,7 +81,7 @@
       showStatus("ok", `Thanks — received as a ${typeLabel}${clsNote}.${refNote}`);
       form.reset();
       const verInput = document.getElementById("fb-app-version");
-      if (verInput) verInput.value = "2.3.1";
+      if (verInput) verInput.value = "2.3.2";
     } catch {
       showStatus(
         "err",

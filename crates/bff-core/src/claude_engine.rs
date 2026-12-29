@@ -497,6 +497,8 @@ impl ClaudeEngine {
             (false, crate::fallback::timed_out_note(self.timeout_secs))
         } else if r.interrupted_by_harness || self.cancel.load(Ordering::SeqCst) {
             (false, "paused: stopped on request".to_string())
+        } else if succeeded && req.web && !searched(&r.raw) {
+            (false, crate::engine::NO_SEARCH_NOTE.to_string())
         } else if succeeded {
             (true, "completed".to_string())
         } else {
@@ -512,6 +514,15 @@ impl ClaudeEngine {
             usage,
         }
     }
+}
+
+/// Whether a run searched the web or read a page, and at least one such call worked.
+fn searched(raw: &[String]) -> bool {
+    let results = crate::claude::tool_results(raw);
+    crate::claude::tool_uses(raw)
+        .iter()
+        .filter(|t| t.name == "WebSearch" || t.name == "WebFetch")
+        .any(|t| results.iter().any(|r| r.tool_use_id == t.id && !r.is_error))
 }
 
 impl Engine for ClaudeEngine {
@@ -648,6 +659,12 @@ case "$prompt" in
     fi
     printf '# Note\nbody\n' > artifact.md
     printf '%s\n' '{{"type":"system","subtype":"init","session_id":"w","model":"m","tools":[{writer_tools}],"mcp_servers":[],"apiKeySource":"none"}}'
+    failed=""
+    case "$prompt" in *SEARCH-WORKS*) failed=false;; *SEARCH-FAILS*) failed=true;; esac
+    if [ -n "$failed" ]; then
+      printf '%s\n' '{{"type":"assistant","message":{{"id":"m0","model":"m","content":[{{"type":"tool_use","id":"s1","name":"WebSearch","input":{{"query":"q"}}}}]}}}}'
+      printf '%s\n' '{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"s1","is_error":'"$failed"',"content":"x"}}]}}}}'
+    fi
     printf '%s\n' '{{"type":"assistant","message":{{"id":"m1","model":"m","content":[{{"type":"text","text":"done"}}]{assistant_usage}}}}}'
     printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"done"{usage}}}'
     ;;
@@ -726,6 +743,31 @@ esac
             .find(|e| e.meter == Meter::PlanWindow)
             .unwrap();
         assert_eq!(plan.detail, "claude");
+    }
+
+    #[test]
+    fn a_web_step_on_claude_code_must_have_searched_or_read_a_page() {
+        let f = fake(
+            "web",
+            "claude.ai",
+            3,
+            Some(r#""Write","WebSearch","WebFetch""#),
+            true,
+        );
+        let dir = task_dir(&f, "w");
+        let run = |prompt: &str, web: bool| {
+            let mut r = req("R2", &dir, prompt);
+            r.web = web;
+            engine(&f).run_worker(&r)
+        };
+        let memory = run("Research it.", true);
+        assert!(!memory.completed);
+        assert_eq!(memory.note, crate::engine::NO_SEARCH_NOTE);
+        assert_eq!(value(&memory.usage, Meter::Tokens).0, Some(20.0));
+        let denied = run("Research it, SEARCH-FAILS.", true);
+        assert_eq!(denied.note, crate::engine::NO_SEARCH_NOTE);
+        let searched = run("Research it, SEARCH-WORKS.", true);
+        assert!(searched.completed, "{}", searched.note);
     }
 
     #[test]

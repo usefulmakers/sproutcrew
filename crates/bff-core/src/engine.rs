@@ -474,6 +474,10 @@ pub fn prepare_stage(
     })
 }
 
+/// Why a web research step that never reached the web is not used. The model decides whether to search, so an answer
+/// from memory must not pass as research.
+pub const NO_SEARCH_NOTE: &str = "the model answered without searching the web, so its answer was not used. Try again, or choose another model for this step";
+
 /// The prompt for a step, with its material, code, notes and trace. The dispatch already exists.
 fn build_prompt(
     studio: &mut Studio,
@@ -484,7 +488,9 @@ fn build_prompt(
     now: u64,
 ) -> Result<String, String> {
     let stage_id = stage.id.as_str();
-    // A step that can reach the web sees the brief and nothing else, so it has nothing private to leak.
+    // A step that can reach the web sees the brief, its own guide and the notes written to it by name, and nothing
+    // else, so it has nothing private to leak. That leaves out the files, the notes and answers for the project or
+    // for every project, the template, the skills and the rules.
     let web = crate::workflows::uses_web(&stage.owner_role);
     let mut material = if web {
         String::new()
@@ -524,7 +530,11 @@ fn build_prompt(
     }
     // A person's notes for this step go with the step's own instructions, outside the data blocks.
     let notes = crate::notes::Notes::open(&studio.project.root)?;
-    let instructions = notes.instructions(stage_id);
+    let instructions = if web {
+        notes.own_instructions(stage_id)
+    } else {
+        notes.instructions(stage_id)
+    };
     let checking = crate::workflows::checks(&stage.owner_role);
     let instructions = match (checking, notes.decisions_for_checker(stage_id)) {
         (true, d) if !d.is_empty() && instructions.is_empty() => d,
@@ -532,9 +542,17 @@ fn build_prompt(
         _ => instructions,
     };
     // Notes kept for every project come after the step's guide and before this project's notes, which win.
-    let everywhere = crate::notes::Notes::everywhere_for(&studio.project.root)?;
+    let everywhere = if web {
+        vec![]
+    } else {
+        crate::notes::Notes::everywhere_for(&studio.project.root)?
+    };
     // The template's sections and style, which the person kept and can see and edit, come before the notes too.
-    let template = crate::look::instructions(&studio.project.root, checking);
+    let template = if web {
+        String::new()
+    } else {
+        crate::look::instructions(&studio.project.root, checking)
+    };
     let instructions = [
         crate::notes::Notes::everywhere_instructions(&everywhere),
         template,
@@ -571,8 +589,14 @@ fn build_prompt(
         crate::recommend::guidance(&studio.project.root, &chosen, &stage.owner_role);
     let guide = format!("{guide}{skill_text}");
     // The rules for the exercise come first, ahead of the step's own description and the notes.
-    let rules = crate::exercise::load(&studio.project.root)?;
-    let rules_text = crate::exercise::instructions(&studio.project.root)?;
+    let (rules, rules_text) = if web {
+        (None, String::new())
+    } else {
+        (
+            crate::exercise::load(&studio.project.root)?,
+            crate::exercise::instructions(&studio.project.root)?,
+        )
+    };
     let guide = match (rules_text.is_empty(), guide.is_empty()) {
         (true, _) => guide,
         (false, true) => rules_text,
@@ -588,7 +612,7 @@ fn build_prompt(
     let relevant: Vec<crate::notes::Note> = notes
         .list()
         .iter()
-        .filter(|n| checking || n.stage.is_empty() || n.stage == stage_id)
+        .filter(|n| checking || (n.stage.is_empty() && !web) || n.stage == stage_id)
         .cloned()
         .collect();
     crate::trace::record(
@@ -2577,6 +2601,44 @@ mod tests {
             "the record says what it was really given: {:?}",
             t.inputs
         );
+    }
+
+    #[test]
+    fn the_web_step_gets_no_project_notes_skills_rules_or_template_and_the_record_says_so() {
+        // The root is a folder inside `projects`, so notes for every project are found beside it.
+        let mut s = studio("web-private/projects");
+        approved_web_plan(&mut s);
+        let root = s.project.root.clone();
+        let data = root.parent().unwrap().parent().unwrap().to_path_buf();
+        let mut all = crate::notes::Notes::open_everywhere(&data).unwrap();
+        all.add("", "EVERYWHERE-SECRET", 3).unwrap();
+        let mut notes = crate::notes::Notes::open(&root).unwrap();
+        notes.add("", "PROJECT-SECRET", 3).unwrap();
+        notes.add("draft", "DRAFT-SECRET", 3).unwrap();
+        notes
+            .add(crate::workflows::WEB_STEP, "Look at prices too.", 3)
+            .unwrap();
+        crate::exercise::set(&root, "RULES-SECRET", 3).unwrap();
+        crate::recommend::keep(&root, "abc", "SKILL-SECRET").unwrap();
+        std::fs::write(root.join("selection.json"), serde_json::json!({"skills": [{"name": "deep-research", "source": "x", "sha256": "abc"}], "mcp": []}).to_string()).unwrap();
+        s.approve("Fixture owner", 3).unwrap();
+        s.approve("Fixture owner", 3).unwrap();
+        let (mut e, prompts) = crate::testkit::Script::new("Findings with a link.", None);
+        let out = run_stage(&mut s, &mut e, crate::workflows::WEB_STEP, 4).unwrap();
+        assert!(out.artifact.is_some(), "{}", out.note);
+        run_stage(&mut s, &mut e, "draft", 5).unwrap();
+        let p = prompts.lock().unwrap().clone();
+        assert!(!p[0].contains("SECRET"), "{}", p[0]);
+        assert!(
+            p[0].contains("Look at prices too."),
+            "a note to this step still reaches it"
+        );
+        for kept in ["EVERYWHERE-SECRET", "PROJECT-SECRET", "RULES-SECRET"] {
+            assert!(p[1].contains(kept), "{kept} still reaches the other steps");
+        }
+        let t = crate::trace::load(&root, &out.task).unwrap().unwrap();
+        assert_eq!(t.notes.len(), 1, "{:?}", t.notes);
+        assert!(t.everywhere_notes.is_empty() && t.rules.is_empty() && t.skills.is_empty());
     }
 
     #[test]

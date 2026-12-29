@@ -168,12 +168,20 @@ impl Notes {
     /// The notes for `stage` as the text a worker is given: the project-wide notes, then the step's own, each
     /// oldest first. Empty when there are none.
     pub fn instructions(&self, stage: &str) -> String {
-        let mine = |n: &&Note| n.stage.is_empty() || (!stage.is_empty() && n.stage == stage);
+        self.instructions_from(|n| n.stage.is_empty() || (!stage.is_empty() && n.stage == stage))
+    }
+
+    /// Only the notes written to `stage` by name, for a step that must not see the project-wide ones.
+    pub fn own_instructions(&self, stage: &str) -> String {
+        self.instructions_from(|n| !stage.is_empty() && n.stage == stage)
+    }
+
+    fn instructions_from(&self, mine: impl Fn(&Note) -> bool) -> String {
         let lines: Vec<String> = self
             .file
             .notes
             .iter()
-            .filter(mine)
+            .filter(|n| mine(n))
             .map(|n| format!("- {}", n.text.replace('\n', " ")))
             .collect();
         if lines.is_empty() {

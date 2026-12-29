@@ -110,10 +110,38 @@ pub struct Bounds {
 // Raised from 32,768 when Nitish set OpenRouter's output bound to 100,000 (November 27, 2026, docs/issues.md 162).
 pub const OUTPUT_HARD_CAP: u64 = 100_000;
 
-/// Results asked of OpenRouter's web plugin for one search. Up to 10 are covered by its per-search price.
-pub const OPENROUTER_SEARCH_RESULTS: u32 = 8;
-/// OpenRouter's price for one Exa web search, in dollars (read Nov 10, 2026). Shown before approval as an estimate.
+/// The most searches one web step may make on OpenRouter. The model chooses what to search for and how often.
+pub const OPENROUTER_SEARCHES: u32 = 12;
+/// Results asked for in one search. Up to 10 are covered by its price.
+const SEARCH_RESULTS: u32 = 5;
+/// The most characters of one page a search hands back.
+const SEARCH_RESULT_CHARS: u32 = 2_500;
+/// OpenRouter's price for one Exa web search, in dollars (read December 29, 2026).
 pub const OPENROUTER_SEARCH_USD: f64 = 0.007;
+/// OpenRouter stops the searching and asks for the answer once a web step has cost this much, in micro-dollars.
+const SEARCH_STOP_MICRO: u64 = 300_000;
+/// The output limit of each round of a web step. The limit applies to every round, not to the step.
+const SEARCH_ROUND_OUTPUT: u64 = 16_000;
+
+/// The most a web step can cost on OpenRouter, in micro-dollars, at `input` and `output` dollars per million tokens.
+/// Every round sends again what the rounds before it found. OpenRouter checks the stop after a round, lets the
+/// searches that round asked for finish, and then asks once more for the answer, so two rounds can come after it.
+pub fn search_worst_micro(prompt_tokens: u64, max_output: u64, input: f64, output: f64) -> u64 {
+    let write = max_output.min(SEARCH_ROUND_OUTPUT) as f64;
+    // A token per character, with 300 more for each page's address and title: above what any page text needs.
+    let found = (OPENROUTER_SEARCHES * SEARCH_RESULTS * (SEARCH_RESULT_CHARS + 300)) as f64;
+    // What the model wrote in earlier rounds is bounded by their number, and by what the stop can buy.
+    let all_rounds = OPENROUTER_SEARCHES as f64 * write;
+    let written = if output > 0.0 {
+        all_rounds.min(SEARCH_STOP_MICRO as f64 / output + write)
+    } else {
+        all_rounds
+    };
+    // Tokens times dollars per million tokens is micro-dollars.
+    let round = (prompt_tokens as f64 + found + written) * input + write * output;
+    let fees = OPENROUTER_SEARCHES as f64 * OPENROUTER_SEARCH_USD * 1_000_000.0;
+    SEARCH_STOP_MICRO + (2.0 * round + fees).ceil() as u64
+}
 
 /// The Claude API version sent on every Anthropic request.
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
@@ -158,6 +186,8 @@ pub struct Job {
     pub images: Vec<String>,
     /// The base address of the person's own service. Used only by [`Provider::Custom`].
     pub endpoint: Option<String>,
+    /// The route counts tokens, one micro-unit each, so its prices are not dollars.
+    pub counts_tokens: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,7 +295,7 @@ pub fn build(provider: Provider, job: &Job, b: &Bounds, p: &Prices) -> Result<Bu
     if job.no_retention && provider != Provider::OpenRouter {
         return Err(Refusal::CannotKeepNothing(provider.name()));
     }
-    // OpenRouter's zero-retention routing does not cover plugins such as its web search.
+    // OpenRouter's zero-retention routing does not cover tools such as its web search.
     if job.no_retention && job.web_search {
         return Err(Refusal::CannotKeepNothing("a web search"));
     }
@@ -278,8 +308,8 @@ pub fn build(provider: Provider, job: &Job, b: &Bounds, p: &Prices) -> Result<Bu
     if p.output_per_mtok == 0 {
         return Err(Refusal::NoPrices("output"));
     }
-    // OpenRouter runs one search per request through its web plugin and reports the fee in the answer's cost, so
-    // its search needs no tool-call price or count from the route settings.
+    // OpenRouter's search has its own limits and price here, and reports its fees in the answer's cost, so it needs
+    // no tool-call price or count from the route settings.
     if job.web_search && provider != Provider::OpenRouter {
         if p.tool_call == 0 {
             return Err(Refusal::NoPrices("tool call"));
@@ -299,7 +329,32 @@ pub fn build(provider: Provider, job: &Job, b: &Bounds, p: &Prices) -> Result<Bu
             max: b.max_input_tokens,
         });
     }
-    let worst = worst_case_micro(estimate, b, p, job.web_search);
+    let searches = job.web_search && provider == Provider::OpenRouter;
+    // A route that counts tokens holds everything one request may use. Two rounds can follow the stop, so the
+    // searching stops at a quarter of that, and low limits get fewer searches. This covers page text at four
+    // characters a token; what is really used is charged either way, and the project's dollar cap holds the full
+    // worst case.
+    let held = b.max_input_tokens + b.max_output_tokens;
+    let (max_uses, max_tokens) = if job.counts_tokens {
+        (
+            (held / 25_000).clamp(2, OPENROUTER_SEARCHES as u64),
+            held / 4,
+        )
+    } else {
+        (OPENROUTER_SEARCHES as u64, held / 2)
+    };
+    let worst = if !searches {
+        worst_case_micro(estimate, b, p, job.web_search)
+    } else if job.counts_tokens {
+        b.max_cost_micro
+    } else {
+        search_worst_micro(
+            estimate,
+            b.max_output_tokens,
+            p.input_per_mtok as f64 / 1e6,
+            p.output_per_mtok as f64 / 1e6,
+        )
+    };
     if worst > b.max_cost_micro {
         return Err(Refusal::CostOverBound {
             worst,
@@ -409,8 +464,21 @@ pub fn build(provider: Provider, job: &Job, b: &Bounds, p: &Prices) -> Result<Bu
                         json!({"prompt": 0, "completion": 0, "request": 0});
                 }
                 if job.web_search {
-                    // Exa has a fixed price per search (0.007 dollars for up to 10 results, Nov 10, 2026).
-                    body["plugins"] = json!([{"id": "web", "engine": "exa", "max_results": OPENROUTER_SEARCH_RESULTS}]);
+                    // The model searches as it needs to, within these limits. The web plugin used before searched
+                    // once, for the whole prompt, before the model saw anything, and OpenRouter has deprecated it
+                    // (docs/issues.md 168). Exa is named because its price per search is fixed.
+                    body["tools"] = json!([{"type": "openrouter:web_search", "parameters": {
+                        "engine": "exa",
+                        "max_uses": max_uses,
+                        "max_results": SEARCH_RESULTS,
+                        "max_characters": SEARCH_RESULT_CHARS,
+                    }}]);
+                    body["stop_server_tools_when"] = json!([
+                        {"type": "step_count_is", "step_count": max_uses},
+                        {"type": "max_cost", "max_cost_in_dollars": SEARCH_STOP_MICRO as f64 / 1e6},
+                        {"type": "max_tokens_used", "max_tokens": max_tokens},
+                    ]);
+                    body[limit] = json!(b.max_output_tokens.min(SEARCH_ROUND_OUTPUT));
                 }
             }
             let path = match provider {
@@ -727,7 +795,12 @@ pub fn parse(provider: Provider, body: &Value) -> Result<Parsed, String> {
                     "the answer was cut off at the output limit".into()
                 });
             }
-            // OpenRouter's web plugin reports the pages it used in the OpenAI annotation shape.
+            // The search count can be null while the count of tools run is there, and search is the only tool sent.
+            let used = &body["usage"]["server_tool_use_details"];
+            tool_calls = u(&used["web_search_requests"])
+                .or_else(|| u(&used["tool_calls_executed"]))
+                .unwrap_or(0) as u32;
+            // OpenRouter's web search reports the pages it used in the OpenAI annotation shape.
             for a in body["choices"][0]["message"]["annotations"]
                 .as_array()
                 .into_iter()
@@ -832,6 +905,7 @@ mod tests {
             no_retention: false,
             images: vec![],
             endpoint: None,
+            counts_tokens: false,
         }
     }
 
@@ -1429,16 +1503,22 @@ mod tests {
     ];
 
     #[test]
-    fn openrouter_searches_through_its_web_plugin_on_a_paid_model_only_and_reports_the_pages() {
+    fn openrouter_searches_as_often_as_the_model_asks_within_limits_and_reports_the_pages() {
         let mut j = job("anthropic/claude-haiku-5.5");
         j.web_search = true;
         let token_bounds = Bounds {
             max_tool_calls: 0,
+            max_cost_micro: 5_000_000,
             ..BOUNDS
         };
         let b = build(Provider::OpenRouter, &j, &token_bounds, &PRICES).unwrap();
-        assert_eq!(b.body["plugins"][0]["id"], "web");
-        assert_eq!(b.body["plugins"][0]["engine"], "exa");
+        assert_eq!(
+            b.body["tools"],
+            json!([{"type": "openrouter:web_search", "parameters": {
+                "engine": "exa", "max_uses": 12, "max_results": 5, "max_characters": 2500}}]),
+            "the old web plugin searched once, before the model could choose what to look for"
+        );
+        assert!(b.body.get("plugins").is_none());
         assert_eq!(b.body["provider"]["data_collection"], "deny");
         for free in ["openrouter/free", "meta-llama/llama-4-scout:free"] {
             let mut f = job(free);
@@ -1459,12 +1539,21 @@ mod tests {
         )
         .unwrap()
         .body
-        .get("plugins")
+        .get("tools")
         .is_none());
         let answer = json!({"choices": [{"message": {"content": "Findings.", "annotations": [
             {"type": "url_citation", "url_citation": {"url": "https://example.com/a", "title": "A", "content": "x", "start_index": 0, "end_index": 3}},
-            {"type": "other"}]}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0091}});
+            {"type": "other"}]}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0091,
+                "server_tool_use_details": {"tool_calls_requested": 6, "tool_calls_executed": 6, "web_search_requests": 6}}});
         let p = parse(Provider::OpenRouter, &answer).unwrap();
+        assert_eq!(p.tool_calls, 6);
+        let mut other = answer.clone();
+        other["usage"]["server_tool_use_details"] = json!({"tool_calls_requested": 7, "tool_calls_executed": 5, "web_search_requests": null});
+        assert_eq!(
+            parse(Provider::OpenRouter, &other).unwrap().tool_calls,
+            5,
+            "the search count can be missing while the tool count is there"
+        );
         assert_eq!(
             p.citations,
             vec![Citation {
@@ -1477,6 +1566,90 @@ mod tests {
             Some(9100),
             "the search fee is in the reported cost"
         );
+    }
+
+    #[test]
+    fn a_search_on_openrouter_stops_at_a_cost_and_a_token_count_and_holds_its_true_worst_case() {
+        let mut j = job("anthropic/claude-haiku-5.5");
+        j.web_search = true;
+        // Dollars: the stop, then the round that passed it and the closing answer, and every search's fee.
+        let dollars = Bounds {
+            max_output_tokens: 100_000,
+            max_cost_micro: 5_000_000,
+            ..BOUNDS
+        };
+        let b = build(Provider::OpenRouter, &j, &dollars, &PRICES).unwrap();
+        assert_eq!(
+            b.body["max_tokens"], 16_000,
+            "the limit applies to every round"
+        );
+        assert_eq!(
+            b.body["stop_server_tools_when"],
+            json!([
+                {"type": "step_count_is", "step_count": 12},
+                {"type": "max_cost", "max_cost_in_dollars": 0.3},
+                {"type": "max_tokens_used", "max_tokens": 55_000}
+            ])
+        );
+        let read = estimate_input_tokens(&format!("Be brief.{}", "x".repeat(1000)));
+        let worst = search_worst_micro(read, 100_000, 2.0, 8.0);
+        assert_eq!(b.worst_case_micro, worst);
+        // 0.30 to the stop. Then two rounds, each reading the prompt, 12 searches of 5 results, and what the model
+        // wrote so far (37,500 tokens for 0.30 dollars, and one round more), and writing 16,000 tokens.
+        let round = 2 * (read + 168_000 + 53_500) + 8 * 16_000;
+        assert_eq!(worst, 300_000 + 2 * round + 12 * 7_000);
+        let tight = Bounds {
+            max_cost_micro: worst - 1,
+            ..dollars
+        };
+        assert!(matches!(
+            build(Provider::OpenRouter, &j, &tight, &PRICES),
+            Err(Refusal::CostOverBound { .. })
+        ));
+        // A route that counts tokens holds everything one request may use, and stops searching at half of it.
+        j.counts_tokens = true;
+        let tokens = Bounds {
+            max_input_tokens: 200_000,
+            max_output_tokens: 100_000,
+            max_tool_calls: 0,
+            max_cost_micro: 300_000,
+        };
+        let one = Prices {
+            input_per_mtok: 1_000_000,
+            output_per_mtok: 1_000_000,
+            tool_call: 0,
+        };
+        let b = build(Provider::OpenRouter, &j, &tokens, &one).unwrap();
+        assert_eq!(b.worst_case_micro, 300_000);
+        assert_eq!(b.body["stop_server_tools_when"][2]["max_tokens"], 75_000);
+        // Two rounds can follow the stop, each reading the prompt and everything found and writing an answer. At
+        // four characters a token, which English pages meet, the hold covers them at any limits a person sets.
+        for (input, output) in [(60_000, 8_000), (100_000, 8_000), (200_000, 100_000)] {
+            let small = Bounds {
+                max_input_tokens: input,
+                max_output_tokens: output,
+                max_tool_calls: 0,
+                max_cost_micro: input + output,
+            };
+            let b = build(Provider::OpenRouter, &j, &small, &one).unwrap();
+            let n = |v: &Value| v.as_u64().unwrap();
+            let searches = n(&b.body["tools"][0]["parameters"]["max_uses"]);
+            assert_eq!(b.body["stop_server_tools_when"][0]["step_count"], searches);
+            let round = (read + searches * 5 * 2_800) / 4 + n(&b.body["max_tokens"]);
+            let most = n(&b.body["stop_server_tools_when"][2]["max_tokens"]) + 2 * round;
+            assert!(
+                searches >= 2 && most <= b.worst_case_micro,
+                "{input}: {most}"
+            );
+        }
+        // A step that does not search is priced and limited as before.
+        j.web_search = false;
+        let b = build(Provider::OpenRouter, &j, &tokens, &one).unwrap();
+        assert_eq!(
+            (b.worst_case_micro, &b.body["max_tokens"]),
+            (read + 100_000, &json!(100_000))
+        );
+        assert!(b.body.get("stop_server_tools_when").is_none());
     }
 
     #[test]

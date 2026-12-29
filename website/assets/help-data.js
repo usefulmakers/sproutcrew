@@ -255,7 +255,7 @@ const helpEntries = [
     "id": "costs-4",
     "topic": "costs",
     "q": "What does web research cost?",
-    "a": "Web research needs a paid model, and OpenRouter charges a small fee per search (about $0.007 when this was written). The plan includes it in the estimate."
+    "a": "Web research needs a paid model. OpenRouter charges a small fee per search (about $0.007 when this was written), and the research step makes up to 12 searches, one or more for each topic in your brief. The model also reads what each search finds, which is usually the larger part of the cost. The step stops searching once it has cost about $0.30, and the plan shows an estimate and a maximum before you approve."
   },
   {
     "id": "costs-5",
@@ -273,7 +273,7 @@ const helpEntries = [
     "id": "sources-2",
     "topic": "sources",
     "q": "Can the crew search the web?",
-    "a": "Yes, if you turn on web research when you create the project. The research step sees only your brief, never your files, and lists the address of every page it used. Pages are treated as evidence to check, not instructions."
+    "a": "Yes, if you turn on web research when you create the project. The research step sees only your brief and any note you write to that step, never your files, project notes or answers, and lists the address of every page it used. It searches for each topic in your brief, and lists what it could not find. If a model answers without searching, the step fails instead of passing that answer off as research. Pages are treated as evidence to check, not instructions."
   },
   {
     "id": "sources-3",

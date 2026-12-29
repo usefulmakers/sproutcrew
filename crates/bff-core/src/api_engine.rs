@@ -166,8 +166,8 @@ pub fn unconfirmed_charge(provider: Provider, why: &str) -> String {
 }
 
 /// The most a request could cost in micro-dollars, from the model's catalogue price: the whole prompt at the input
-/// price, the route's output bound at the output price, and the search fee when the step searches. A free model
-/// costs nothing. A model with no known price is refused in words.
+/// price and the route's output bound at the output price, or every round of a step that searches. A free model
+/// costs nothing but its searches. A model with no known price is refused in words.
 pub fn project_worst_case(
     model: &str,
     prices: &PriceOf,
@@ -181,18 +181,24 @@ pub fn project_worst_case(
             "paused: the price of {model} is not known, so it cannot be held against this project's spending limit. Choose another model"
         ));
     };
-    let search = if web_search {
-        (crate::apiroute::OPENROUTER_SEARCH_USD * 1_000_000.0).round() as u64
-    } else {
-        0
-    };
     if input == 0.0 && output == 0.0 && is_free(model) {
-        return Ok(search);
+        let fees = crate::apiroute::OPENROUTER_SEARCHES as f64
+            * crate::apiroute::OPENROUTER_SEARCH_USD
+            * 1_000_000.0;
+        return Ok(if web_search { fees.round() as u64 } else { 0 });
     }
     let tokens_in = crate::apiroute::estimate_input_tokens(&format!("{system}{prompt}"));
+    if web_search {
+        return Ok(crate::apiroute::search_worst_micro(
+            tokens_in,
+            bounds.max_output_tokens,
+            input,
+            output,
+        ));
+    }
     // Tokens times dollars per million tokens is micro-dollars.
     let micro = tokens_in as f64 * input + bounds.max_output_tokens as f64 * output;
-    Ok(micro.ceil() as u64 + search)
+    Ok(micro.ceil() as u64)
 }
 
 /// OpenRouter's free router and models whose ID ends in `:free` are on the free allowance.
@@ -358,6 +364,8 @@ struct Outcome {
     usage: Vec<Entry>,
     /// Pages a web search used, as the provider reported them.
     cited: Vec<crate::apiroute::Citation>,
+    /// Searches the provider reported running.
+    searches: u32,
 }
 
 /// One answer's input, output and thinking tokens as records, each only when the provider reported it.
@@ -444,6 +452,7 @@ impl ApiEngine {
                     )),
                     usage: outcome.usage,
                     cited: vec![],
+                    searches: 0,
                 };
             }
             let next = match kind {
@@ -466,6 +475,7 @@ impl ApiEngine {
                 text: Err(format!("{reason} {next}")),
                 usage: outcome.usage,
                 cited: vec![],
+                searches: 0,
             };
         }
     }
@@ -497,6 +507,7 @@ impl ApiEngine {
                     text: Err(note),
                     usage: vec![],
                     cited: vec![],
+                    searches: 0,
                 },
                 None,
             )
@@ -571,6 +582,7 @@ impl ApiEngine {
             text: Err(note),
             usage: entries(step, model, None, None),
             cited: vec![],
+            searches: 0,
         };
         // A refusal before anything is sent costs nothing, so it records no usage (entry 149). An empty usage list
         // is how `call` knows to give the project's hold back.
@@ -578,6 +590,7 @@ impl ApiEngine {
             text: Err(note),
             usage: vec![],
             cited: vec![],
+            searches: 0,
         };
         let job = Job {
             model: req.model.to_string(),
@@ -591,6 +604,7 @@ impl ApiEngine {
                 _ => vec![],
             },
             endpoint: self.endpoint.clone(),
+            counts_tokens: self.token_mode,
         };
         let built = match build(self.provider, &job, &self.bounds_for(req.model), &self.prices) {
             Ok(b) => b,
@@ -769,6 +783,7 @@ impl ApiEngine {
                 .chain(split)
                 .collect(),
                 cited: parsed.citations,
+                searches: calls,
             },
             None,
         )
@@ -854,6 +869,11 @@ impl Engine for ApiEngine {
             .text
             .map(|t| if req.web { format!("{t}{cited}") } else { t })
         {
+            Ok(_) if req.web && o.cited.is_empty() && o.searches == 0 => WorkerResult {
+                completed: false,
+                note: crate::engine::NO_SEARCH_NOTE.into(),
+                usage: o.usage,
+            },
             Ok(text) => match std::fs::write(
                 req.task_dir.join(ARTIFACT_FILE),
                 crate::clientfiles::document_body(&text),
@@ -1466,6 +1486,43 @@ mod tests {
     }
 
     #[test]
+    fn a_web_step_that_answers_without_searching_is_not_used_and_is_charged_what_it_cost() {
+        let (root, task) = project("no-search", None);
+        let reply = |text: &str, notes: Value| {
+            json!({"choices": [{"message": {"content": text, "annotations": notes}}],
+                "usage": {"prompt_tokens": 400, "completion_tokens": 50, "cost": 0.0021}})
+        };
+        let page = json!([{"type": "url_citation", "url_citation": {"url": "https://example.com/a", "title": "A"}}]);
+        let (mut e, _) = priced(vec![
+            Ok((
+                200,
+                reply(
+                    "From memory, [it costs $5](https://example.com/made-up).",
+                    json!([]),
+                ),
+            )),
+            Ok((200, reply("It costs $5.", page))),
+        ]);
+        let mut r = req("R12", &task, "anthropic/claude-haiku-5.5");
+        r.web = true;
+        let first = e.run_worker(&r);
+        assert!(!first.completed);
+        assert!(
+            first.note.contains("without searching the web"),
+            "{}",
+            first.note
+        );
+        assert!(
+            !first.note.starts_with("stopped:"),
+            "it is not a safety stop"
+        );
+        assert!(!task.join(ARTIFACT_FILE).exists());
+        let st = crate::spend::project_book(&root).lock().unwrap().status();
+        assert_eq!((st.spent, st.held, st.unknown_charges), (2100, 0, 0));
+        assert!(e.run_worker(&r).completed);
+    }
+
+    #[test]
     fn a_paid_step_holds_its_worst_case_against_the_project_and_settles_at_the_reported_cost() {
         let (root, task) = project("paid", None);
         let reply = json!({"choices": [{"message": {"content": "done"}}],
@@ -1577,7 +1634,8 @@ mod tests {
     }
 
     #[test]
-    fn the_worst_case_adds_the_search_fee_and_a_free_model_with_search_still_pays_it() {
+    fn the_worst_case_of_a_search_counts_every_round_and_a_free_model_with_search_still_pays_the_fees(
+    ) {
         let b = Bounds {
             max_input_tokens: 10_000,
             max_output_tokens: 1000,
@@ -1593,14 +1651,15 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(w, 65 + 5_000 + 7_000);
+        assert_eq!(w, crate::apiroute::search_worst_micro(65, 1000, 1.0, 5.0));
+        assert!(w > 300_000 + 84_000, "{w}");
         assert_eq!(
             project_worst_case("openrouter/free", &catalogue(), &b, "", "x", false),
             Ok(0)
         );
         assert_eq!(
             project_worst_case("openrouter/free", &catalogue(), &b, "", "x", true),
-            Ok(7_000)
+            Ok(84_000)
         );
     }
 

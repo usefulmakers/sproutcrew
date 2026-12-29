@@ -4,7 +4,9 @@
 //! opened in the app afterwards. Do not open it in the app while this runs.
 //!
 //! Run: cargo run -p bff-core --example rerun_brief -- <old project> <new project> <workflow> \
-//!        <writer route> <writer model> <checker route> <checker model> "<why it was approved>"
+//!        <writer route> <writer model> <checker route> <checker model> "<why it was approved>" [only step]
+//! With an only step, such as web_research, no other step is sent and no sources are added. The step must not
+//! need an earlier one.
 //! The first live use was docs/issues.md 165, at Nitish's "Rerun the brief first".
 
 use bff_core::api_engine::ApiEngine;
@@ -155,8 +157,8 @@ fn main() {
             Err(e) => println!("files failed: {e}"),
         };
     }
-    if a.len() != 8 {
-        return println!("usage: rerun_brief <old> <new> <workflow> <writer route> <writer model> <checker route> <checker model> <why>");
+    if a.len() != 8 && a.len() != 9 {
+        return println!("usage: rerun_brief <old> <new> <workflow> <writer route> <writer model> <checker route> <checker model> <why> [only step]");
     }
     let home = std::env::var("HOME").unwrap_or_default();
     let data = PathBuf::from(&home).join("Library/Application Support/app.sproutcrew.mac");
@@ -173,7 +175,12 @@ fn main() {
     // The same sources, as files named after the pages they came from.
     let tmp = std::env::temp_dir().join(format!("sproutcrew-rerun-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
-    for e in std::fs::read_dir(old.join("sources")).unwrap().flatten() {
+    let only = a.get(8);
+    for e in std::fs::read_dir(old.join("sources"))
+        .unwrap()
+        .flatten()
+        .filter(|_| only.is_none())
+    {
         let snap = read_json(&e.path().join("snapshot.json"));
         let origin = snap["origin"].as_str().unwrap_or("source");
         let name = origin
@@ -219,7 +226,13 @@ fn main() {
     let started = std::time::Instant::now();
     loop {
         app.skip_steps_without_input(now()).unwrap();
-        let ready = app.ready_stages().unwrap();
+        let mut ready = app.ready_stages().unwrap();
+        if let Some(only) = only {
+            ready.retain(|s| s == only);
+            if ready.is_empty() {
+                return println!("{only} is not ready to run, so nothing was sent");
+            }
+        }
         if ready.is_empty() {
             break;
         }
@@ -247,11 +260,16 @@ fn main() {
             };
             let s = app.state("rerun").unwrap_or(Value::Null);
             match outcome {
-                Ok(o) if o.artifact.is_some() => println!(
-                    "{step}: done in {}s, spent {}",
-                    t.elapsed().as_secs(),
-                    s["meters"]["api_dollars"].as_str().unwrap_or("?")
-                ),
+                Ok(o) if o.artifact.is_some() => {
+                    println!(
+                        "{step}: done in {}s, spent {}",
+                        t.elapsed().as_secs(),
+                        s["meters"]["api_dollars"].as_str().unwrap_or("?")
+                    );
+                    if only.is_some() {
+                        return println!("only {step} was run, as asked");
+                    }
+                }
                 Ok(o) => return println!("STOPPED at {step}: {}", o.note),
                 Err(err) => return println!("STOPPED at {step}: {err}"),
             }

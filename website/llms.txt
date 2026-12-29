@@ -3,7 +3,7 @@
 > SproutCrew is a free, local-first macOS desktop app (Apple Silicon M1+, macOS 15+) that turns a written brief and local source files into publication-grade Word (.docx), PDF, PowerPoint (.pptx), and live-formula Excel (.xlsx) deliverables. One AI model writes, an independent rival company's model checks, and nothing runs until a human approves the hash-bound plan and spending cap.
 
 ## Key Facts
-- **Current Release:** 2.3.1 (Free public beta, Apple Developer ID signed & notarized `.dmg`, ~34.9 MB)
+- **Current Release:** 2.3.2 (Free public beta, Apple Developer ID signed & notarized `.dmg`, ~34.9 MB)
 - **Pricing:** $0 app (no SproutCrew account or subscription). Bring your own AI at cost: OpenRouter (recommended, default $5/project cap and 500,000 shared token cap), direct API keys (Anthropic, OpenAI, Google Gemini, xAI, DeepSeek, Kimi), OpenAI-compatible local/HTTPS endpoints (such as Ollama), or user-installed `claude` / `codex` CLI plans (subject to each provider's terms, with a 75% plan-window safeguard).
 - **Try Without Keys:** Includes a bundled sample project with real Office exports so anyone can inspect the Board and deliverables immediately after install.
 - **Core Differentiators:**
@@ -11,7 +11,7 @@
   2. **Cross-Provider Peer Review:** Default OpenRouter crew pairs Claude Sonnet 5.5 (writer) with Mistral Small (checker). The checker returns `Ready`, `Fix first`, or `Do not send` with specific citations rather than silently rewriting.
   3. **Deterministic Local Math & Publication Exports:** Profiles CSV/Excel spreadsheets locally in Rust with zero AI calls; generates native `.docx` (`docx-rs` + `resvg` charts), `.pdf` (bundled Typst + vector SVG charts), `.pptx` (editable slides, paginated tables, native charts), and `.xlsx` (`rust_xlsxwriter` with verified `=SUM()` formulas).
   4. **Custom Brand Templates & Built-in Skills:** Extract fonts, colors, margins, logos, headings, and style from existing `.docx`, `.pptx`, or `.pdf` files, or use 5 built-in skills (Executive deck, Financial model, Consulting memo, Data analysis, Product spec & PRD) and 6 starter templates.
-  5. **Privacy & Verifiability:** Projects stay local on the Mac, credentials live only in macOS Keychain, optional zero-retention routing (`Providers keep nothing`), zero-ID analytics off by default, 1,157 core automated tests, and source-available code on GitHub under PolyForm Shield License 1.0.0.
+  5. **Privacy & Verifiability:** Projects stay local on the Mac, credentials live only in macOS Keychain, optional zero-retention routing (`Providers keep nothing`), zero-ID analytics off by default, 1,161 core automated tests, and source-available code on GitHub under PolyForm Shield License 1.0.0.
 - **Maker:** Nitish Prasad (https://www.nitishprasad.com/, hello@sproutcrew.app)
 
 ## Primary Pages
@@ -20,7 +20,7 @@
 - [Getting Started](https://www.sproutcrew.app/getting-started): Four-step setup guide for macOS.
 - [Product Walkthrough](https://www.sproutcrew.app/product-guide): Screen-by-screen tour of brief setup, plan approval, and second check.
 - [Help & FAQ](https://www.sproutcrew.app/help): Full documentation covering plans, models, caps, templates, local CSV analytics, Notion/Obsidian exports, and privacy.
-- [Changelog](https://www.sproutcrew.app/changelog): Complete release history from V1 prototype through 2.3.1.
+- [Changelog](https://www.sproutcrew.app/changelog): Complete release history from V1 prototype through 2.3.2.
 - [Roadmap](https://www.sproutcrew.app/roadmap): Current priorities, upcoming work, and explicit non-goals.
 - [How It Is Built](https://www.sproutcrew.app/how-its-built): Testing, isolated code review, signing, notarization, and release verification process.
 - [Inside the Build (Architecture Case Study)](https://www.sproutcrew.app/case-study): Technical deep dive into the Rust core, Tauri shell, hash-bound gating, and cost ledger.

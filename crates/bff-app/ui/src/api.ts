@@ -489,7 +489,7 @@ const SAMPLE_FINDINGS = [
 async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
   const p = mock.projects[mock.current];
   switch (cmd) {
-    case "app_info": return { codex_found: false, swept_orphans: 0, built_at: null, version: "2.3.1" } as T;
+    case "app_info": return { codex_found: false, swept_orphans: 0, built_at: null, version: "2.3.2" } as T;
     case "open_link": return undefined as T;
     case "list_projects": return Object.keys(mock.projects).filter((n) => !mock.projects[n].archived).sort() as T;
     case "archive_project":
@@ -766,12 +766,12 @@ async function mockCall<T>(cmd: string, a: Record<string, unknown>): Promise<T> 
       if (!String(a.path).startsWith("/")) throw "Give the full path, starting with /";
       return [{ name: "claude", path: "/Users/you/.local/bin/claude", version: "2.1.316 (Claude Code)", chosen: null }, { name: "codex", path: a.path, version: "codex-cli 0.166.0", chosen: a.path }] as T;
     case "analytics_status":
-      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.1", arch: "aarch64", outcomes: mockAnalytics.enabled ? { strategy_plan: 1 } : {}, routes: mockAnalytics.enabled ? { openrouter: 2 } : {}, models: mockAnalytics.enabled ? { "anthropic/claude-sonnet-5.5": 1 } : {}, exports: mockAnalytics.enabled ? { word: 1, deck: 1, sheet: 1 } : {} } } as T;
+      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.2", arch: "aarch64", outcomes: mockAnalytics.enabled ? { strategy_plan: 1 } : {}, routes: mockAnalytics.enabled ? { openrouter: 2 } : {}, models: mockAnalytics.enabled ? { "anthropic/claude-sonnet-5.5": 1 } : {}, exports: mockAnalytics.enabled ? { word: 1, deck: 1, sheet: 1 } : {} } } as T;
     case "set_analytics":
       mockAnalytics.enabled = !!a.enabled;
       return (await mockCall("analytics_status", {})) as T;
     case "reset_analytics":
-      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.1", arch: "aarch64", outcomes: {}, routes: {}, models: {}, exports: {} } } as T;
+      return { enabled: mockAnalytics.enabled, payload: { schema: "sproutcrew.cohort.v1", app_version: "2.3.2", arch: "aarch64", outcomes: {}, routes: {}, models: {}, exports: {} } } as T;
     case "attention_status": {
       const active = FILM || new URLSearchParams(window.location.search).has("board");
       const count = active ? (await mockCall<{ items: unknown[] }>("decision_inbox", {})).items.length : 0;

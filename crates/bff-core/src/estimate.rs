@@ -18,6 +18,10 @@ const TYPICAL_OUTPUT: f64 = 0.5;
 /// 75 to about 5,200 tokens, and models that think used more than 8,000 before writing (docs/issues.md 162). The
 /// worst case still counts the whole limit.
 const TYPICAL_OUTPUT_CAP: f64 = 16_000.0;
+/// The searches a web step on OpenRouter typically makes, and the tokens it reads doing so. Each round reads again
+/// what the rounds before it found.
+const TYPICAL_SEARCHES: f64 = 11.0;
+const TYPICAL_SEARCH_INPUT: f64 = 60_000.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Estimate {
@@ -124,27 +128,40 @@ pub fn estimate(
             ("R12", Some(c)) => c.output_for(model, b.max_output_tokens),
             _ => b.max_output_tokens,
         };
+        let searches = route == "R12" && crate::workflows::uses_web(&stage.owner_role);
         if let Some(c) = cfg.filter(|c| c.token_mode) {
-            tokens +=
-                (c.bounds.max_input_tokens as f64 * TYPICAL_INPUT) as u64 + out_bound(&c.bounds);
+            tokens += if searches {
+                // The hold is the route's own limits, whatever the model allows.
+                c.bounds.max_input_tokens + c.bounds.max_output_tokens
+            } else {
+                (c.bounds.max_input_tokens as f64 * TYPICAL_INPUT) as u64 + out_bound(&c.bounds)
+            };
         }
         let cost = price(route, model, cfg, catalog).zip(cfg.map(|c| c.bounds));
         match cost {
             Some(((input, output), b)) => {
                 let (i, o) = (b.max_input_tokens as f64, out_bound(&b) as f64);
-                // A web step on OpenRouter also pays for its one search.
-                let search = if route == "R12" && crate::workflows::uses_web(&stage.owner_role) {
-                    crate::apiroute::OPENROUTER_SEARCH_USD
+                let (most, typical) = if searches {
+                    let write = (o * TYPICAL_OUTPUT).min(TYPICAL_OUTPUT_CAP / 2.0);
+                    let most = crate::apiroute::search_worst_micro(
+                        b.max_input_tokens,
+                        out_bound(&b),
+                        input,
+                        output,
+                    ) as f64
+                        / 1_000_000.0;
+                    let typical = (input * TYPICAL_SEARCH_INPUT + output * write) / 1_000_000.0
+                        + TYPICAL_SEARCHES * crate::apiroute::OPENROUTER_SEARCH_USD;
+                    (most, typical.min(most))
                 } else {
-                    0.0
+                    let write = (o * TYPICAL_OUTPUT).min(TYPICAL_OUTPUT_CAP);
+                    (
+                        (input * i + output * o) / 1_000_000.0,
+                        (input * i * TYPICAL_INPUT + output * write) / 1_000_000.0,
+                    )
                 };
-                max = max.map(|m| m + (input * i + output * o) / 1_000_000.0 + search);
-                est = est.map(|e| {
-                    e + (input * i * TYPICAL_INPUT
-                        + output * (o * TYPICAL_OUTPUT).min(TYPICAL_OUTPUT_CAP))
-                        / 1_000_000.0
-                        + search
-                });
+                max = max.map(|m| m + most);
+                est = est.map(|e| e + typical);
             }
             None => {
                 est = None;
@@ -352,22 +369,41 @@ mod tests {
     }
 
     #[test]
-    fn a_web_step_on_openrouter_adds_the_price_of_its_search() {
-        let mut p = plan(
+    fn a_web_step_on_openrouter_is_priced_with_all_its_searches() {
+        let writer = plan(
             vec![stage("a", "writer", None)],
             "anthropic/claude-haiku-5.5",
             "x/y",
         );
-        let without = estimate(&p, &routes(), Some(&catalog()), None)
-            .max_usd
-            .unwrap();
-        p = crate::workflows::with_web_research(p, ("R12", "anthropic/claude-haiku-5.5", "medium"));
-        let with = estimate(&p, &routes(), Some(&catalog()), None)
-            .max_usd
-            .unwrap();
+        let web = crate::workflows::with_web_research(
+            writer.clone(),
+            ("R12", "anthropic/claude-haiku-5.5", "medium"),
+        );
+        let of = |p: &Plan| estimate(p, &routes(), Some(&catalog()), None);
+        let (without, with) = (of(&writer), of(&web));
+        let most = crate::apiroute::search_worst_micro(60_000, 8_000, 0.1, 0.5) as f64 / 1e6;
+        let max = with.max_usd.unwrap();
         assert!(
-            (with - 2.0 * without - crate::apiroute::OPENROUTER_SEARCH_USD).abs() < 1e-9,
-            "{with} {without}"
+            (max - without.max_usd.unwrap() - most).abs() < 1e-9,
+            "{max} {most}"
+        );
+        let typical = with.estimated_usd.unwrap() - without.estimated_usd.unwrap();
+        assert!(
+            typical > 5.0 * crate::apiroute::OPENROUTER_SEARCH_USD && typical < most,
+            "{typical}"
+        );
+        assert_eq!(
+            with.estimated_tokens - without.estimated_tokens,
+            68_000,
+            "a web step holds everything one request may use"
+        );
+        let mut limited = catalog();
+        limited.models[0].max_output = Some(2_000);
+        let of = |p: &Plan| estimate(p, &routes(), Some(&limited), None).estimated_tokens;
+        assert_eq!(
+            of(&web) - of(&writer),
+            68_000,
+            "the hold does not shrink with the model's own output limit"
         );
     }
 
